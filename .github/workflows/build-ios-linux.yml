@@ -1,0 +1,117 @@
+name: Build iOS App on Linux (ios-linux/xtool)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_path:
+        description: Path to SwiftPM/xtool iOS app directory
+        type: string
+        default: examples/HelloIOSLinux
+      triple:
+        description: Target triple (arm64-apple-ios-simulator or arm64-apple-ios)
+        type: choice
+        options:
+          - arm64-apple-ios-simulator
+          - arm64-apple-ios
+        default: arm64-apple-ios-simulator
+      xtool_image:
+        description: Pinned ios-linux/xtool OCI image ref
+        type: string
+        default: ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca
+
+  workflow_call:
+    inputs:
+      app_path:
+        type: string
+        default: examples/HelloIOSLinux
+      triple:
+        type: string
+        default: arm64-apple-ios-simulator
+      xtool_image:
+        type: string
+        default: ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca
+    secrets:
+      XCODE_SDK_TAR_ZST_URL:
+        description: Pre-signed URL to your authorized Xcode SDK archive (xcode-sdk-input.tar.zst)
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build-ios:
+    name: Cross-build ARM64 iOS .app on Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
+        with:
+          version: 1.4.0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
+            llvm-18 squashfs-tools zstd zip unzip
+
+      - name: Pull & unpack pinned ios-linux/xtool AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XTOOL_IMAGE: ${{ inputs.xtool_image }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/xtool-oci"
+          oras pull "$XTOOL_IMAGE" --output "$RUNNER_TEMP/xtool-oci"
+          (cd "$RUNNER_TEMP/xtool-oci" && sha256sum --check SHA256SUMS)
+          img=$(ls "$RUNNER_TEMP/xtool-oci"/*.AppImage | head -n 1)
+          off=$(python3 scripts/appimage-offset.py "$img")
+          unsquashfs -offset "$off" -d "$RUNNER_TEMP/xtool" "$img" >/dev/null
+          rm -f "$img"
+          oras logout ghcr.io || true
+
+      - name: Install user-provided Xcode SDK & build .app with xtool
+        env:
+          XCODE_SDK_TAR_ZST_URL: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
+          APP_PATH: ${{ inputs.app_path }}
+          TRIPLE: ${{ inputs.triple }}
+        run: |
+          if [[ -z "$XCODE_SDK_TAR_ZST_URL" ]]; then
+            echo "::error::Set secret XCODE_SDK_TAR_ZST_URL to your authorized Xcode SDK archive (see README.md)."
+            exit 1
+          fi
+          umask 077
+          export PATH="/usr/share/swift/usr/bin:$PATH"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/xtool-cfg"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/xtool/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          xcode_dir=$(mktemp -d "$RUNNER_TEMP/xcode.XXXXXX")
+          trap 'rm -rf -- "$xcode_dir"' EXIT
+
+          mkdir -m 700 "$xcode_dir/Xcode.app"
+          curl -fsSL --retry 2 "$XCODE_SDK_TAR_ZST_URL" | tar --zstd -xf - -C "$xcode_dir/Xcode.app"
+          "$RUNNER_TEMP/xtool/usr/bin/xtool" sdk install --slim "$xcode_dir/Xcode.app"
+          "$RUNNER_TEMP/xtool/usr/bin/xtool" sdk status
+
+          (
+            cd "$APP_PATH"
+            TERM=dumb "$RUNNER_TEMP/xtool/usr/bin/xtool" dev build --triple "$TRIPLE"
+          )
+
+          app_bundle=$(find "$APP_PATH/xtool" -maxdepth 2 -name '*.app' -type d | head -n 1)
+          test -d "$app_bundle"
+          mkdir -p "$RUNNER_TEMP/ios-build-out"
+          (cd "$(dirname "$app_bundle")" && zip -q -r "$RUNNER_TEMP/ios-build-out/app-bundle.zip" "$(basename "$app_bundle")")
+
+      - name: Clean temporary SDK staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP"/xcode.* "$RUNNER_TEMP/xtool-cfg"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-app-bundle
+          path: ${{ runner.temp }}/ios-build-out/app-bundle.zip
+          retention-days: 3

@@ -1,0 +1,165 @@
+name: Run & Screenshot iOS App on Linux (x86sim)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_artifact_name:
+        description: Artifact name containing app-bundle.zip (from build-ios-linux.yml)
+        type: string
+        default: ios-app-bundle
+      bundle_id:
+        description: iOS app CFBundleIdentifier to launch
+        type: string
+        default: org.ioslinux.hello-ios-linux
+      fidelity:
+        description: Simulator rendering fidelity (1x = 402x874 Fast CI, fast = 804x1748 2x Retina)
+        type: choice
+        options:
+          - 1x
+          - fast
+        default: 1x
+      x86sim_image:
+        description: Pinned Final Golden x86sim OCI image ref
+        type: string
+        default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
+      ios_build:
+        description: Apple iOS Simulator runtime build ID
+        type: string
+        default: '24B8117'
+
+  workflow_call:
+    inputs:
+      app_artifact_name:
+        type: string
+        default: ios-app-bundle
+      bundle_id:
+        type: string
+        default: org.ioslinux.hello-ios-linux
+      fidelity:
+        type: string
+        default: 1x
+      x86sim_image:
+        type: string
+        default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
+      ios_build:
+        type: string
+        default: '24B8117'
+    secrets:
+      XCODE_SYSTEM_RESOURCES_PKG_URL:
+        description: Pre-signed URL to your authorized XcodeSystemResources.pkg
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  run-ios-sim:
+    name: Boot iOS 27.2 Simulator & Run App (${{ inputs.fidelity }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      X86SIM_DATA: /mnt/x86sim/data
+      X86SIM_CACHE: /mnt/x86sim/cache
+      X86SIM_APPLESIM: /mnt/x86sim/data/applesim
+      X86SIM_NO_AUTO_AOT: '1'
+      X86SIM_APP_AOT: '0'
+      A64_BOOTWATCH: '0'
+      A64_DROP: com.apple.PosterBoard
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
+        with:
+          version: 1.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.app_artifact_name }}
+          path: ${{ runner.temp }}/app
+
+      - name: Prepare Ubuntu host (Vulkan Lavapipe + userns)
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/x86sim
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
+            mesa-vulkan-drivers squashfs-tools unzip
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] && \
+             [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            echo 'X86SIM_RESTORE_USERNS=1' >> "$GITHUB_ENV"
+          fi
+
+      - name: Pull & unpack pinned Final Golden x86sim OCI AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X86SIM_IMAGE: ${{ inputs.x86sim_image }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p /mnt/x86sim/ci/bin "$RUNNER_TEMP/x86sim-oci"
+          oras pull "$X86SIM_IMAGE" --output "$RUNNER_TEMP/x86sim-oci"
+          (cd "$RUNNER_TEMP/x86sim-oci" && sha256sum --check SHA256SUMS)
+          img=$(ls "$RUNNER_TEMP/x86sim-oci"/*-x86_64.AppImage | head -n 1)
+          off=$(python3 scripts/appimage-offset.py "$img")
+          unsquashfs -offset "$off" -d /mnt/x86sim/ci/appimage "$img" >/dev/null
+          rm -f "$img"
+          printf '#!/bin/sh\nexec /mnt/x86sim/ci/appimage/AppRun x86sim "$@"\n' > /mnt/x86sim/ci/bin/x86sim
+          chmod +x /mnt/x86sim/ci/bin/x86sim
+          echo "/mnt/x86sim/ci/bin" >> "$GITHUB_PATH"
+          oras logout ghcr.io || true
+
+      - name: Stage Apple simulator support & fetch iOS runtime
+        env:
+          PKG_URL: ${{ secrets.XCODE_SYSTEM_RESOURCES_PKG_URL }}
+          IOS_BUILD: ${{ inputs.ios_build }}
+        run: |
+          if [[ -z "$PKG_URL" ]]; then
+            echo "::error::Set secret XCODE_SYSTEM_RESOURCES_PKG_URL to your authorized XcodeSystemResources.pkg (see README.md)."
+            exit 1
+          fi
+          umask 077
+          stage=$(mktemp -d /mnt/x86sim/apple-stage.XXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          curl -fsSL --retry 2 "$PKG_URL" -o "$stage/XcodeSystemResources.pkg"
+          x86sim ctl xip applesim "$stage/XcodeSystemResources.pkg" --out "$X86SIM_APPLESIM"
+          x86sim runtime fetch "$IOS_BUILD"
+
+      - name: Boot simulator, install & launch app, capture screenshot & logs
+        env:
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          FIDELITY: ${{ inputs.fidelity }}
+          IOS_BUILD: ${{ inputs.ios_build }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sim-evidence"
+          unzip -q "$RUNNER_TEMP/app/app-bundle.zip" -d "$RUNNER_TEMP/app" < /dev/null
+          app_bundle=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.app' -type d | head -n 1)
+          test -d "$app_bundle"
+
+          x86sim device create starter --model "iPhone 17 Pro" --runtime "$IOS_BUILD" --fidelity "$FIDELITY"
+          x86sim start starter
+          x86sim --phone starter wait home 600
+          x86sim --phone starter install "$app_bundle"
+          x86sim --phone starter launch "$BUNDLE_ID"
+          sleep 5
+          x86sim --phone starter screenshot "$RUNNER_TEMP/sim-evidence/app-launch.png"
+          x86sim --phone starter log show --last 2m > "$RUNNER_TEMP/sim-evidence/os_log.txt" || true
+
+      - name: Stop simulator & scrub temporary Apple components
+        if: always()
+        run: |
+          if command -v x86sim >/dev/null 2>&1; then
+            timeout 20 x86sim stop starter >/dev/null 2>&1 || true
+          fi
+          sudo -n rm -rf --one-file-system -- "$X86SIM_APPLESIM" /mnt/x86sim/apple-stage.* || true
+          if [[ "${X86SIM_RESTORE_USERNS:-}" == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ios-simulator-evidence-${{ inputs.fidelity }}
+          path: ${{ runner.temp }}/sim-evidence
+          retention-days: 7

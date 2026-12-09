@@ -1,0 +1,78 @@
+name: Benchmark — Paired 150s ABBA x86sim Graphics Harness Template
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm_a_ref:
+        description: Immutable Arm A baseline OCI ref (PR #74 x86sim@1190fd96)
+        type: string
+        default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:1457bbb9549608591e9bab14ad0a50cd7ab6f71f4e298c954d9ebb99b742afaf
+      arm_b_ref:
+        description: Candidate Arm B OCI ref (defaults to Final Golden OCI)
+        type: string
+        default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
+      fidelity:
+        description: Simulator fidelity (fast = 2x Retina 804x1748, 1x = 402x874 Fast CI)
+        type: choice
+        options:
+          - fast
+          - 1x
+        default: fast
+      duration_sec:
+        description: Measurement window per leg in seconds (canonical = 150)
+        type: string
+        default: '150'
+      arm_b_direct_vkmtl:
+        description: Processes receiving direct vkmtl (MUST be backboardd,Qualification — never all)
+        type: string
+        default: backboardd,Qualification
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  validate-and-dispatch-guide:
+    name: Validate ABBA Inputs & Check Pinned Digests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
+        with:
+          version: 1.4.0
+
+      - name: Validate canonical 150s ABBA parameters & resolve both OCI digests
+        env:
+          ARM_A: ${{ inputs.arm_a_ref }}
+          ARM_B: ${{ inputs.arm_b_ref }}
+          DIRECT: ${{ inputs.arm_b_direct_vkmtl }}
+          DURATION: ${{ inputs.duration_sec }}
+          FIDELITY: ${{ inputs.fidelity }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$DIRECT" == "all" ]]; then
+            echo "::error::arm_b_direct_vkmtl=all is forbidden; use backboardd,Qualification."
+            exit 1
+          fi
+          [[ "$ARM_A" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
+          [[ "$ARM_B" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          oras resolve "$ARM_A"
+          oras resolve "$ARM_B"
+          oras logout ghcr.io || true
+          cat <<EOF
+          ABBA inputs validated!
+          To execute the full paired 150s ABBA ComposeGraphicsProbe benchmark on ios-linux/ios-linux-qualification:
+            gh workflow run -R ios-linux/ios-linux-qualification mtlvk-paired-ab.yml \\
+              -f arm_a_ref="$ARM_A" \\
+              -f arm_b_ref="$ARM_B" \\
+              -f fidelity="$FIDELITY" \\
+              -f duration_sec="$DURATION" \\
+              -f order=ABBA \\
+              -f arm_b_direct_vkmtl="$DIRECT" \\
+              -f mtlvk_diag=none
+          EOF

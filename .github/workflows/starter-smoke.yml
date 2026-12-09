@@ -1,0 +1,110 @@
+name: Starter Smoke — iOS-on-Linux Toolchain & Sample App Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  # Pinned Final Golden OCI digests (zero macOS runners required)
+  X86SIM_IMAGE: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
+  XTOOL_IMAGE: ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca
+
+jobs:
+  verify-starter:
+    name: Verify x86sim + xtool OCI, ARM64 Mach-O, Bundle Metadata & SwiftPM Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - name: Install Linux cross-compile & AppImage tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
+            clang-18 python3-yaml squashfs-tools
+
+      - name: Enforce 100% Free Ubuntu Runner Policy
+        run: python3 scripts/check-free-runner-policy.py
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
+        with:
+          version: 1.4.0
+
+      - name: Pull, verify & unpack pinned x86sim & xtool OCI AppImages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/x86sim-oci" "$RUNNER_TEMP/xtool-oci"
+
+          oras pull "$X86SIM_IMAGE" --output "$RUNNER_TEMP/x86sim-oci"
+          (cd "$RUNNER_TEMP/x86sim-oci" && sha256sum --check SHA256SUMS)
+          x86sim_img=$(ls "$RUNNER_TEMP/x86sim-oci"/*-x86_64.AppImage | head -n 1)
+          x86sim_off=$(python3 scripts/appimage-offset.py "$x86sim_img")
+          unsquashfs -offset "$x86sim_off" -d "$RUNNER_TEMP/x86sim" "$x86sim_img" >/dev/null
+          rm -f "$x86sim_img"
+          "$RUNNER_TEMP/x86sim/AppRun" version
+
+          oras pull "$XTOOL_IMAGE" --output "$RUNNER_TEMP/xtool-oci"
+          (cd "$RUNNER_TEMP/xtool-oci" && grep -Ex '[a-f0-9]{64}  xtool-x86_64.AppImage' SHA256SUMS | sha256sum -c -)
+          xtool_img="$RUNNER_TEMP/xtool-oci/xtool-x86_64.AppImage"
+          xtool_off=$(python3 scripts/appimage-offset.py "$xtool_img")
+          unsquashfs -offset "$xtool_off" -d "$RUNNER_TEMP/xtool" "$xtool_img" >/dev/null
+          rm -f "$xtool_img"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/xtool/usr/lib" "$RUNNER_TEMP/xtool/usr/bin/xtool" --version
+
+          oras logout ghcr.io || true
+
+      - name: Cross-compile HelloBridge.m to ARM64 iOS Simulator & Device Mach-O objects
+        run: |
+          out="$RUNNER_TEMP/macho"
+          mkdir -p "$out"
+          clang-18 -target arm64-apple-ios17.0-simulator -nostdinc -c \
+            examples/HelloIOSLinux/Sources/HelloBridge/HelloBridge.m \
+            -o "$out/HelloBridge-sim-arm64.o"
+          clang-18 -target arm64-apple-ios17.0 -nostdinc -c \
+            examples/HelloIOSLinux/Sources/HelloBridge/HelloBridge.m \
+            -o "$out/HelloBridge-ios-arm64.o"
+          python3 scripts/verify-macho.py \
+            "$out/HelloBridge-sim-arm64.o" \
+            "$out/HelloBridge-ios-arm64.o"
+
+      - name: Verify bundled x86sim runtime components (JIT, mtlvk, lavapipe, darlingserver)
+        run: |
+          root="$RUNNER_TEMP/x86sim/usr/share/x86sim"
+          test -x "$root/payload/linux/mtlvk/target/release/mtlvk"
+          test -x "$root/payload/tools/launcher/target/release/x86sim"
+          test -d "$root/payload/linux/mtlvk/target/lavapipe"
+          test -x "$root/darling/bin/darlingserver"
+          test -f "$root/darling/libexec/darling/usr/libexec/darling/libarm64jit.so"
+          echo "All 5 x86sim runtime components verified in Final Golden AppImage."
+
+      - name: Validate HelloIOSLinux Info.plist & Asset Catalog metadata
+        run: |
+          python3 - <<'PY'
+          import json, plistlib
+          from pathlib import Path
+
+          info = plistlib.loads(Path("examples/HelloIOSLinux/Resources/Info.plist").read_bytes())
+          assert info["CFBundleIdentifier"] == "org.ioslinux.hello-ios-linux"
+          assert "UIApplicationSceneManifest" in info
+          accent = json.loads(
+              Path("examples/HelloIOSLinux/Resources/Assets.xcassets/AccentColor.colorset/Contents.json").read_text()
+          )
+          assert accent["colors"][0]["color"]["color-space"] == "srgb"
+          print("HelloIOSLinux bundle metadata OK:", info["CFBundleIdentifier"])
+          PY
+
+      - name: Run HelloCore SwiftPM unit tests on Linux
+        run: |
+          export PATH="/usr/share/swift/usr/bin:$PATH"
+          swift --version
+          swift test --package-path examples/HelloIOSLinux --filter HelloCoreTests
