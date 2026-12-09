@@ -11,13 +11,17 @@ permissions:
   packages: read
 
 env:
-  # Pinned Final Golden OCI digests (zero macOS runners required)
-  X86SIM_IMAGE: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
-  XTOOL_IMAGE: ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca
+  # Pinned Final Golden Wave L release mirror + canonical OCI & source refs (zero secrets, zero macOS runners)
+  X86SIM_RELEASE_URL: https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l
+  X86SIM_APPIMAGE_NAME: x86sim-0.11.0-276-g93913fca-x86_64.AppImage
+  X86SIM_APPIMAGE_SHA256: e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e
+  X86SIM_OCI_IMAGE: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
+  XTOOL_SOURCE_REPO: https://github.com/ios-linux/xtool.git
+  XTOOL_SOURCE_SHA: 280c93a8c2d8258a190359c17171e059df085c2b
 
 jobs:
   verify-starter:
-    name: Verify x86sim + xtool OCI, ARM64 Mach-O, Bundle Metadata & SwiftPM Tests
+    name: Verify Golden x86sim AppImage, xtool Pin, ARM64 Mach-O & SwiftPM Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -34,34 +38,31 @@ jobs:
       - name: Enforce 100% Free Ubuntu Runner Policy
         run: python3 scripts/check-free-runner-policy.py
 
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
-        with:
-          version: 1.4.0
-
-      - name: Pull, verify & unpack pinned x86sim & xtool OCI AppImages
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download, SHA-256 verify & unpack Final Golden Wave L x86sim AppImage
         run: |
-          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          mkdir -p "$RUNNER_TEMP/x86sim-oci" "$RUNNER_TEMP/xtool-oci"
-
-          oras pull "$X86SIM_IMAGE" --output "$RUNNER_TEMP/x86sim-oci"
-          (cd "$RUNNER_TEMP/x86sim-oci" && sha256sum --check SHA256SUMS)
-          x86sim_img=$(ls "$RUNNER_TEMP/x86sim-oci"/*-x86_64.AppImage | head -n 1)
-          x86sim_off=$(python3 scripts/appimage-offset.py "$x86sim_img")
-          unsquashfs -offset "$x86sim_off" -d "$RUNNER_TEMP/x86sim" "$x86sim_img" >/dev/null
-          rm -f "$x86sim_img"
+          mkdir -p "$RUNNER_TEMP/x86sim-pkg"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME" \
+            "$X86SIM_RELEASE_URL/$X86SIM_APPIMAGE_NAME"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/x86sim-pkg/SHA256SUMS" \
+            "$X86SIM_RELEASE_URL/SHA256SUMS"
+          (
+            cd "$RUNNER_TEMP/x86sim-pkg"
+            sha256sum --check SHA256SUMS
+            printf '%s  %s\n' "$X86SIM_APPIMAGE_SHA256" "$X86SIM_APPIMAGE_NAME" | sha256sum -c -
+          )
+          x86sim_off=$(python3 scripts/appimage-offset.py "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME")
+          unsquashfs -offset "$x86sim_off" -d "$RUNNER_TEMP/x86sim" "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME" >/dev/null
+          rm -rf "$RUNNER_TEMP/x86sim-pkg"
           "$RUNNER_TEMP/x86sim/AppRun" version
 
-          oras pull "$XTOOL_IMAGE" --output "$RUNNER_TEMP/xtool-oci"
-          (cd "$RUNNER_TEMP/xtool-oci" && grep -Ex '[a-f0-9]{64}  xtool-x86_64.AppImage' SHA256SUMS | sha256sum -c -)
-          xtool_img="$RUNNER_TEMP/xtool-oci/xtool-x86_64.AppImage"
-          xtool_off=$(python3 scripts/appimage-offset.py "$xtool_img")
-          unsquashfs -offset "$xtool_off" -d "$RUNNER_TEMP/xtool" "$xtool_img" >/dev/null
-          rm -f "$xtool_img"
-          LD_LIBRARY_PATH="$RUNNER_TEMP/xtool/usr/lib" "$RUNNER_TEMP/xtool/usr/bin/xtool" --version
-
-          oras logout ghcr.io || true
+      - name: Verify pinned ios-linux/xtool source commit reachability
+        run: |
+          git init -q "$RUNNER_TEMP/xtool-check"
+          git -C "$RUNNER_TEMP/xtool-check" fetch --depth=1 "$XTOOL_SOURCE_REPO" "$XTOOL_SOURCE_SHA"
+          resolved=$(git -C "$RUNNER_TEMP/xtool-check" rev-parse FETCH_HEAD)
+          test "$resolved" = "$XTOOL_SOURCE_SHA"
+          echo "Verified ios-linux/xtool pin: $resolved"
+          rm -rf "$RUNNER_TEMP/xtool-check"
 
       - name: Cross-compile HelloBridge.m to ARM64 iOS Simulator & Device Mach-O objects
         run: |

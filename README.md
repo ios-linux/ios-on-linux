@@ -42,9 +42,11 @@ The `ios-linux` open-source stack runs unmodified ARM64 iOS Simulator binaries (
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Pinned Final Golden OCI Images
+### Pinned Final Golden OCI Images & Public Release Mirror
 - **`x86sim` (Final Golden OCI):** `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` (`ios-linux/x86sim@93913fcabd`, Wave L, `x86sim-0.11.0-276-g93913fca-x86_64.AppImage`, `kCodegenVersion=0x5f`)
+- **`x86sim` (Public Zero-Auth Release Mirror):** [`v0.11.0-wave-l`](https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l) (bit-identical AppImage, SHA-256 `e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e`)
 - **`xtool` (Linux iOS Cross-Builder):** `ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca` (`ios-linux/xtool@280c93a8c2`)
+  *(Note: `qualification-*-ci` GHCR packages are linked to `ios-linux/ios-linux-qualification`; public forks can pull the Final Golden `x86sim` AppImage directly from release `v0.11.0-wave-l` with zero auth.)*
 
 ---
 

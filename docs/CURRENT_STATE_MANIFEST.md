@@ -10,6 +10,7 @@
 | Artifact | Full OCI Reference / Value | Notes |
 |---|---|---|
 | **Final Golden `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` | `ios-linux/x86sim@93913fcabd` (Wave L, `x86sim-0.11.0-276-g93913fca-x86_64.AppImage`, `kCodegenVersion=0x5f`) |
+| **Public `x86sim` Release Mirror** | `https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l` | Bit-identical Wave L AppImage (`SHA-256: e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e`, zero auth) |
 | **Wave L `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` | `x86sim@93913fcabd`, `darling@765b4147ca`, `darlingserver@188d2c7fd2`, `kCodegenVersion=0x5f` |
 | **Wave K `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:de072623736a3fee90d32678097d0085e372359f9163b9e4b1ef71ab89e7089b` | `x86sim@3153499ce1`, `dynarmic@f0f9f366`, `metal2vulkan@2f15cd996`, `kCodegenVersion=0x5f` |
 | **Wave I+J `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:c8ea258712222976de170ec4b4d6dc7bb00abf42af4d549636525269342ea92a` | `x86sim@bac03a538f`, `dynarmic@b88438915d`, `kCodegenVersion=0x5e` |
