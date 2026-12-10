@@ -46,20 +46,20 @@ jobs:
           install -m755 "$work/libdmg-build/hfs/hfsplus" "$stage/hfsplus"
           install -m755 "$work/libdmg-build/dmg/dmg" "$stage/dmg"
 
-          # 2. bomutils (mkbom + lsbom)
+          # 2. bomutils (mkbom + lsbom + dumpbom)
           git init -q "$work/bomutils"
           git -C "$work/bomutils" fetch --depth=1 https://github.com/hogliux/bomutils.git "$BOMUTILS_SHA"
           git -C "$work/bomutils" checkout -q FETCH_HEAD
-          make -C "$work/bomutils" -j"$(nproc)"
+          make -C "$work/bomutils" CXXFLAGS="-O1 -fno-strict-aliasing" -j"$(nproc)"
           install -m755 "$work/bomutils/build/bin/mkbom" "$stage/mkbom"
           install -m755 "$work/bomutils/build/bin/lsbom" "$stage/lsbom"
+          install -m755 "$work/bomutils/build/bin/dumpbom" "$stage/dumpbom"
 
-          # Smoke-test all 4 binaries directly on ubuntu-24.04
-          "$stage/mkbom" --help >/dev/null 2>&1 || true
-          "$stage/lsbom" --help >/dev/null 2>&1 || true
+          # Smoke-test all binaries directly on ubuntu-24.04
           mkdir -p "$work/smoke-root/dir"
           printf 'hello\n' > "$work/smoke-root/dir/file.txt"
           "$stage/mkbom" -u 0 -g 0 "$work/smoke-root" "$work/smoke.bom"
+          "$stage/dumpbom" "$work/smoke.bom" | head -n 20
           "$stage/lsbom" "$work/smoke.bom"
 
           truncate -s 4M "$work/smoke.hfs"
