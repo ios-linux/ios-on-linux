@@ -11,6 +11,7 @@ Runs 100% on Ubuntu Linux (ubuntu-24.04) with zero macOS host dependencies:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import math
@@ -303,12 +304,34 @@ def _make_odc_cpio_gz(root_dir: Path, normalize_root_owner: bool = True) -> tupl
 
 def _write_xar(out_path: Path, entries: list[tuple[str, bytes]]) -> None:
     """Write a standards-compliant Apple xar! v1 archive supporting flat and nested directory paths."""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     xar_el = ET.Element("xar")
     toc_el = ET.SubElement(xar_el, "toc")
+    ET.SubElement(toc_el, "creation-time").text = now_iso
+
+    # Place TOC SHA-1 checksum at heap offset 0 (20 bytes)
+    csum_size = 20
+    csum_el = ET.SubElement(toc_el, "checksum", style="sha1")
+    ET.SubElement(csum_el, "offset").text = "0"
+    ET.SubElement(csum_el, "size").text = str(csum_size)
 
     heap = bytearray()
     next_id = 1
     dir_nodes: dict[tuple[str, ...], ET.Element] = {}
+
+    def add_common_meta(fe: ET.Element, ftype: str, mode: str, name: str, inode: int) -> None:
+        ET.SubElement(fe, "ctime").text = now_iso
+        ET.SubElement(fe, "mtime").text = now_iso
+        ET.SubElement(fe, "atime").text = now_iso
+        ET.SubElement(fe, "group").text = "wheel"
+        ET.SubElement(fe, "gid").text = "0"
+        ET.SubElement(fe, "user").text = "root"
+        ET.SubElement(fe, "uid").text = "0"
+        ET.SubElement(fe, "mode").text = mode
+        ET.SubElement(fe, "deviceno").text = "0"
+        ET.SubElement(fe, "inode").text = str(inode)
+        ET.SubElement(fe, "type").text = ftype
+        ET.SubElement(fe, "name").text = name
 
     def ensure_dir(parts: tuple[str, ...]) -> ET.Element:
         nonlocal next_id
@@ -317,43 +340,31 @@ def _write_xar(out_path: Path, entries: list[tuple[str, bytes]]) -> None:
         if parts in dir_nodes:
             return dir_nodes[parts]
         parent = ensure_dir(parts[:-1])
-        fe = ET.SubElement(parent, "file", id=str(next_id))
+        fid = next_id
         next_id += 1
-        ET.SubElement(fe, "name").text = parts[-1]
-        ET.SubElement(fe, "type").text = "directory"
-        ET.SubElement(fe, "mode").text = "0755"
+        fe = ET.SubElement(parent, "file", id=str(fid))
+        add_common_meta(fe, "directory", "0755", parts[-1], fid)
         dir_nodes[parts] = fe
         return fe
 
     for rel_path, raw in entries:
         parts = tuple(p for p in rel_path.strip("/").split("/") if p)
         parent = ensure_dir(parts[:-1])
-        offset = len(heap)
+        offset = csum_size + len(heap)
         heap.extend(raw)
         sha1_hex = hashlib.sha1(raw).hexdigest()
 
-        fe = ET.SubElement(parent, "file", id=str(next_id))
+        fid = next_id
         next_id += 1
-        ET.SubElement(fe, "name").text = parts[-1]
-        ET.SubElement(fe, "type").text = "file"
-        ET.SubElement(fe, "mode").text = "0644"
+        fe = ET.SubElement(parent, "file", id=str(fid))
+        add_common_meta(fe, "file", "0644", parts[-1], fid)
         data_el = ET.SubElement(fe, "data")
+        ET.SubElement(data_el, "length").text = str(len(raw))
         ET.SubElement(data_el, "offset").text = str(offset)
         ET.SubElement(data_el, "size").text = str(len(raw))
-        ET.SubElement(data_el, "length").text = str(len(raw))
         ET.SubElement(data_el, "encoding", style="application/octet-stream")
-        ET.SubElement(data_el, "extracted-checksum", style="sha1").text = sha1_hex
         ET.SubElement(data_el, "archived-checksum", style="sha1").text = sha1_hex
-
-    # Place TOC SHA-1 checksum at heap offset 0, shifting all file offsets by 20 bytes
-    csum_size = 20
-    csum_el = ET.SubElement(toc_el, "checksum", style="sha1")
-    ET.SubElement(csum_el, "offset").text = "0"
-    ET.SubElement(csum_el, "size").text = str(csum_size)
-    for off_el in toc_el.iter("offset"):
-        if off_el is csum_el.find("offset"):
-            continue
-        off_el.text = str(int(off_el.text) + csum_size)
+        ET.SubElement(data_el, "extracted-checksum", style="sha1").text = sha1_hex
 
     toc_xml = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(xar_el, encoding="utf-8")
     toc_compressed = zlib.compress(toc_xml, level=6)
