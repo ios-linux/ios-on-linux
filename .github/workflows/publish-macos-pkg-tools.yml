@@ -42,7 +42,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_C_FLAGS="-Wno-incompatible-pointer-types -Wno-implicit-function-declaration"
-          cmake --build "$work/libdmg-build" --target hfsplus dmg --parallel
+          cmake --build "$work/libdmg-build" --target hfsplus dmg-bin --parallel
           install -m755 "$work/libdmg-build/hfs/hfsplus" "$stage/hfsplus"
           install -m755 "$work/libdmg-build/dmg/dmg" "$stage/dmg"
 
