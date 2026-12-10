@@ -187,16 +187,17 @@ jobs:
           trap 'rm -rf -- "$work"' EXIT
 
           # 1. Generate ephemeral self-signed test .p12 certs (Application + Installer) via openssl
+          # OpenSSL 3 on Ubuntu 24.04 defaults to PBES2/AES; -legacy matches macOS Keychain PKCS#12 for rcodesign.
           openssl req -x509 -newkey rsa:2048 -nodes \
             -keyout "$work/app.key" -out "$work/app.crt" -days 1 \
             -subj "/CN=Developer ID Application: Smoke Test (TEST000001)" >/dev/null 2>&1
-          openssl pkcs12 -export -out "$work/app.p12" \
+          openssl pkcs12 -export -legacy -out "$work/app.p12" \
             -inkey "$work/app.key" -in "$work/app.crt" -passout pass:testpass
 
           openssl req -x509 -newkey rsa:2048 -nodes \
             -keyout "$work/inst.key" -out "$work/inst.crt" -days 1 \
             -subj "/CN=Developer ID Installer: Smoke Test (TEST000001)" >/dev/null 2>&1
-          openssl pkcs12 -export -out "$work/inst.p12" \
+          openssl pkcs12 -export -legacy -out "$work/inst.p12" \
             -inkey "$work/inst.key" -in "$work/inst.crt" -passout pass:instpass
 
           # 2. Sample executable preinstall & postinstall scripts

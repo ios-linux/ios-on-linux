@@ -28,7 +28,17 @@ from xml.sax.saxutils import escape as xml_escape
 
 
 def run(cmd: list[str], cwd: str | None = None, env: dict[str, str] | None = None) -> None:
-    print(f"+ {' '.join(cmd)}", flush=True)
+    redacted: list[str] = []
+    skip_next = False
+    for arg in cmd:
+        if skip_next:
+            redacted.append("***")
+            skip_next = False
+            continue
+        redacted.append(arg)
+        if arg in ("--p12-password",):
+            skip_next = True
+    print(f"+ {' '.join(redacted)}", flush=True)
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
@@ -117,12 +127,21 @@ def sign_with_rcodesign(
         if not p12_path or not p12_path.is_file():
             sys.exit("package-macos-bundle: --sign-mode p12 requires --p12-path")
         cmd.extend(["--p12-file", str(p12_path)])
-        if p12_password_env:
-            pw = env.get(p12_password_env, "")
-            if pw:
-                cmd.extend(["--p12-password", pw])
+        pw = env.get(p12_password_env, "") if p12_password_env else ""
         if hardened_runtime:
             cmd.extend(["--code-signature-flags", "runtime"])
+        if entitlements and entitlements.is_file():
+            cmd.extend(["--entitlements-xml-path", str(entitlements)])
+        with tempfile.TemporaryDirectory(prefix="p12pw.") as pw_dir:
+            if pw:
+                os.chmod(pw_dir, 0o700)
+                pw_file = Path(pw_dir) / "pw"
+                pw_file.write_text(pw, encoding="utf-8")
+                os.chmod(pw_file, 0o600)
+                cmd.extend(["--p12-password-file", str(pw_file)])
+            cmd.append(str(target))
+            run(cmd, env=env)
+        return
     elif sign_mode != "adhoc":
         sys.exit(f"package-macos-bundle: unsupported --sign-mode {sign_mode!r}")
 
