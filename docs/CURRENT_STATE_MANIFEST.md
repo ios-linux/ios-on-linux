@@ -15,7 +15,8 @@
 | **Wave K `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:de072623736a3fee90d32678097d0085e372359f9163b9e4b1ef71ab89e7089b` | `x86sim@3153499ce1`, `dynarmic@f0f9f366`, `metal2vulkan@2f15cd996`, `kCodegenVersion=0x5f` |
 | **Wave I+J `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:c8ea258712222976de170ec4b4d6dc7bb00abf42af4d549636525269342ea92a` | `x86sim@bac03a538f`, `dynarmic@b88438915d`, `kCodegenVersion=0x5e` |
 | **Immutable `Arm A` Baseline OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:1457bbb9549608591e9bab14ad0a50cd7ab6f71f4e298c954d9ebb99b742afaf` | PR #74 baseline `x86sim-0.11.0-203-g1190fd96-x86_64.AppImage` |
-| **Pinned `xtool` OCI** | `ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca` | `ios-linux/xtool@280c93a8c2` |
+| **Public `xtool` Release** | `https://github.com/ios-linux/ios-on-linux/releases/tag/xtool-280c93a8c` | Public zero-auth `xtool-x86_64.AppImage` (`SHA-256: 1284b002e34b00788b5929f49d836d69dc8c92c39ff02deb9bc387f78a15c7c2`, built on `ubuntu-24.04` in run `48460581938`) |
+| **Org-Internal `xtool` OCI** | `ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca` | `ios-linux/xtool@280c93a8c2` (org-private package; external repos use public release `xtool-280c93a8c`) |
 | **`kCodegenVersion`** | `0x0000005full` (`0x5f`) | `ios-linux/x86sim/linux/arm64jit/jitcache.cpp:123` |
 | **Target iOS Simulator Runtime** | iOS 27.2 (`24B8117`), `iPhone 17 Pro` | `1x` (`402×874`) and `2x` Retina (`804×1748`) |
 

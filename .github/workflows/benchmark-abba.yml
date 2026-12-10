@@ -8,7 +8,7 @@ on:
         type: string
         default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:1457bbb9549608591e9bab14ad0a50cd7ab6f71f4e298c954d9ebb99b742afaf
       arm_b_ref:
-        description: Candidate Arm B OCI ref (defaults to Final Golden OCI)
+        description: Candidate Arm B OCI ref (defaults to Final Golden Wave L OCI)
         type: string
         default: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
       fidelity:
@@ -29,11 +29,10 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   validate-and-dispatch-guide:
-    name: Validate ABBA Inputs & Check Pinned Digests
+    name: Validate ABBA Inputs & Verify Public Golden Release Mirror
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -41,29 +40,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
-        with:
-          version: 1.4.0
-
-      - name: Validate canonical 150s ABBA parameters & resolve both OCI digests
+      - name: Validate canonical 150s ABBA parameters & verify public release SHA256SUMS
         env:
           ARM_A: ${{ inputs.arm_a_ref }}
           ARM_B: ${{ inputs.arm_b_ref }}
           DIRECT: ${{ inputs.arm_b_direct_vkmtl }}
           DURATION: ${{ inputs.duration_sec }}
           FIDELITY: ${{ inputs.fidelity }}
-          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [[ "$DIRECT" == "all" ]]; then
             echo "::error::arm_b_direct_vkmtl=all is forbidden; use backboardd,Qualification."
             exit 1
           fi
           [[ "$ARM_A" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
           [[ "$ARM_B" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
-          printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          oras resolve "$ARM_A"
-          oras resolve "$ARM_B"
-          oras logout ghcr.io || true
+
+          # Verify the public zero-auth Final Golden Wave L release mirror is live
+          curl -fsSL https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l/SHA256SUMS \
+            | grep -q "e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e"
+
           cat <<EOF
           ABBA inputs validated!
           To execute the full paired 150s ABBA ComposeGraphicsProbe benchmark on ios-linux/ios-linux-qualification:

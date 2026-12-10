@@ -1,0 +1,53 @@
+name: Rust/Tauri Native macOS Cross-Build on Ubuntu 24.04
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-rust-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: ios-linux/ios-on-linux/actions/setup-toolchain@main
+        with:
+          install_xtool: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ios-linux/ios-on-linux/actions/setup-apple-sdk@main
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+
+      - name: Cross-compile Rust + Obj-C crates for Apple Silicon & Intel macOS
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+
+      - name: Assemble Universal .app, sign with rcodesign & package .dmg/.pkg
+        uses: ios-linux/ios-on-linux/actions/package-macos@main
+        with:
+          app_name: MyTauriApp
+          bundle_id: com.example.MyTauriApp
+          version: 1.0.0
+          arm64_binary: target/aarch64-apple-darwin/release/my-tauri-app
+          x86_64_binary: target/x86_64-apple-darwin/release/my-tauri-app
+          out_dir: ${{ runner.temp }}/macos-dist
+          sign_mode: adhoc
+          make_dmg: 'true'
+          make_pkg: 'true'
+
+      - name: Scrub temporary SDK staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ios-on-linux-sdks"

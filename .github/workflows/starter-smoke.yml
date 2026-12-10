@@ -1,4 +1,4 @@
-name: Starter Smoke — iOS-on-Linux Toolchain & Sample App Verification
+name: Starter Smoke — iOS & macOS on Linux End-to-End Verification
 
 on:
   push:
@@ -8,61 +8,43 @@ on:
 
 permissions:
   contents: read
-  packages: read
-
-env:
-  # Pinned Final Golden Wave L release mirror + canonical OCI & source refs (zero secrets, zero macOS runners)
-  X86SIM_RELEASE_URL: https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l
-  X86SIM_APPIMAGE_NAME: x86sim-0.11.0-276-g93913fca-x86_64.AppImage
-  X86SIM_APPIMAGE_SHA256: e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e
-  X86SIM_OCI_IMAGE: ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec
-  XTOOL_SOURCE_REPO: https://github.com/ios-linux/xtool.git
-  XTOOL_SOURCE_SHA: 280c93a8c2d8258a190359c17171e059df085c2b
 
 jobs:
-  verify-starter:
-    name: Verify Golden x86sim AppImage, xtool Pin, ARM64 Mach-O & SwiftPM Tests
+  contracts-and-ios-toolchain:
+    name: Contracts, Public xtool + x86sim Releases, iOS Mach-O & SwiftPM Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:
           persist-credentials: false
 
-      - name: Install Linux cross-compile & AppImage tools
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
-            clang-18 python3-yaml squashfs-tools
+      - name: Setup public xtool, x86sim & rcodesign releases (zero auth / zero org tokens)
+        uses: ./actions/setup-toolchain
+        with:
+          install_xtool: 'true'
+          install_x86sim: 'true'
+          install_rcodesign: 'true'
 
-      - name: Enforce 100% Free Ubuntu Runner Policy
-        run: python3 scripts/check-free-runner-policy.py
-
-      - name: Download, SHA-256 verify & unpack Final Golden Wave L x86sim AppImage
+      - name: Enforce 100% Free Ubuntu Runner Policy & Skill/Doc Contracts
         run: |
-          mkdir -p "$RUNNER_TEMP/x86sim-pkg"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME" \
-            "$X86SIM_RELEASE_URL/$X86SIM_APPIMAGE_NAME"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/x86sim-pkg/SHA256SUMS" \
-            "$X86SIM_RELEASE_URL/SHA256SUMS"
-          (
-            cd "$RUNNER_TEMP/x86sim-pkg"
-            sha256sum --check SHA256SUMS
-            printf '%s  %s\n' "$X86SIM_APPIMAGE_SHA256" "$X86SIM_APPIMAGE_NAME" | sha256sum -c -
-          )
-          x86sim_off=$(python3 scripts/appimage-offset.py "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME")
-          unsquashfs -offset "$x86sim_off" -d "$RUNNER_TEMP/x86sim" "$RUNNER_TEMP/x86sim-pkg/$X86SIM_APPIMAGE_NAME" >/dev/null
-          rm -rf "$RUNNER_TEMP/x86sim-pkg"
-          "$RUNNER_TEMP/x86sim/AppRun" version
+          python3 scripts/check-free-runner-policy.py
+          python3 scripts/validate-repo-contracts.py
+          bash scripts/install-skills.sh --dest "$RUNNER_TEMP/installed-skills"
+          python3 skills/ios-on-linux-setup/scripts/audit-apple-repo.py examples/HelloIOSLinux
+          python3 skills/ios-on-linux-setup/scripts/audit-apple-repo.py examples/HelloMacOSLinux
 
-      - name: Verify pinned ios-linux/xtool source commit reachability
+      - name: Verify bundled x86sim runtime components (JIT, mtlvk, lavapipe, darlingserver)
         run: |
-          git init -q "$RUNNER_TEMP/xtool-check"
-          git -C "$RUNNER_TEMP/xtool-check" fetch --depth=1 "$XTOOL_SOURCE_REPO" "$XTOOL_SOURCE_SHA"
-          resolved=$(git -C "$RUNNER_TEMP/xtool-check" rev-parse FETCH_HEAD)
-          test "$resolved" = "$XTOOL_SOURCE_SHA"
-          echo "Verified ios-linux/xtool pin: $resolved"
-          rm -rf "$RUNNER_TEMP/xtool-check"
+          root="$X86SIM_APPIMAGE_DIR/usr/share/x86sim"
+          test -x "$root/payload/linux/mtlvk/target/release/mtlvk"
+          test -x "$root/payload/tools/launcher/target/release/x86sim"
+          test -d "$root/payload/linux/mtlvk/target/lavapipe"
+          test -x "$root/darling/bin/darlingserver"
+          test -f "$root/darling/libexec/darling/usr/libexec/darling/libarm64jit.so"
+          xtool --version
+          x86sim --version || "$X86SIM_APPIMAGE_DIR/AppRun" version
+          rcodesign --version
 
       - name: Cross-compile HelloBridge.m to ARM64 iOS Simulator & Device Mach-O objects
         run: |
@@ -77,16 +59,6 @@ jobs:
           python3 scripts/verify-macho.py \
             "$out/HelloBridge-sim-arm64.o" \
             "$out/HelloBridge-ios-arm64.o"
-
-      - name: Verify bundled x86sim runtime components (JIT, mtlvk, lavapipe, darlingserver)
-        run: |
-          root="$RUNNER_TEMP/x86sim/usr/share/x86sim"
-          test -x "$root/payload/linux/mtlvk/target/release/mtlvk"
-          test -x "$root/payload/tools/launcher/target/release/x86sim"
-          test -d "$root/payload/linux/mtlvk/target/lavapipe"
-          test -x "$root/darling/bin/darlingserver"
-          test -f "$root/darling/libexec/darling/usr/libexec/darling/libarm64jit.so"
-          echo "All 5 x86sim runtime components verified in Final Golden AppImage."
 
       - name: Validate HelloIOSLinux Info.plist & Asset Catalog metadata
         run: |
@@ -109,3 +81,103 @@ jobs:
           export PATH="/usr/share/swift/usr/bin:$PATH"
           swift --version
           swift test --package-path examples/HelloIOSLinux --filter HelloCoreTests
+
+  macos-nosdk-smoke:
+    name: macOS Zero-Download nosdk Universal Mach-O Build & Sign (arm64 + x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: ./actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: nosdk
+          macos_deployment_target: '15.0'
+
+      - name: Cross-compile & link pure C99/POSIX macOS binaries (arm64 & x86_64) without host glibc leakage
+        run: |
+          mkdir -p "$RUNNER_TEMP/nosdk-bin"
+          clang-18 $CFLAGS_aarch64_apple_darwin -fuse-ld=lld \
+            examples/HelloMacOSLinux/nosdk_main.c \
+            -o "$RUNNER_TEMP/nosdk-bin/hello-arm64"
+          clang-18 $CFLAGS_x86_64_apple_darwin -fuse-ld=lld \
+            examples/HelloMacOSLinux/nosdk_main.c \
+            -o "$RUNNER_TEMP/nosdk-bin/hello-x86_64"
+          python3 scripts/verify-macho.py \
+            "$RUNNER_TEMP/nosdk-bin/hello-arm64" \
+            "$RUNNER_TEMP/nosdk-bin/hello-x86_64"
+
+      - name: Assemble signed Universal .app in nosdk mode
+        uses: ./actions/package-macos
+        with:
+          app_name: HelloMacOSNoSDK
+          bundle_id: org.ioslinux.hello-macos-nosdk
+          version: 1.0.0
+          arm64_binary: ${{ runner.temp }}/nosdk-bin/hello-arm64
+          x86_64_binary: ${{ runner.temp }}/nosdk-bin/hello-x86_64
+          out_dir: ${{ runner.temp }}/nosdk-dist
+          sign_mode: adhoc
+          make_dmg: 'true'
+          make_pkg: 'true'
+
+  macos-full-frameworks-e2e:
+    name: macOS Rust + Obj-C Frameworks (Security/AppKit/ServiceManagement/libbsm) Universal .app/.dmg/.pkg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - uses: ./actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+
+      - name: Cross-compile & link Rust + cc-rs + Obj-C native macOS app for arm64 & x86_64
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          (
+            cd examples/HelloMacOSLinux
+            cargo build --release --target aarch64-apple-darwin
+            cargo build --release --target x86_64-apple-darwin
+          )
+          python3 scripts/verify-macho.py \
+            examples/HelloMacOSLinux/target/aarch64-apple-darwin/release/hello-macos-linux \
+            examples/HelloMacOSLinux/target/x86_64-apple-darwin/release/hello-macos-linux
+
+      - name: Assemble Universal .app, sign with rcodesign & package .dmg + .pkg
+        uses: ./actions/package-macos
+        with:
+          app_name: HelloMacOSLinux
+          bundle_id: org.ioslinux.hello-macos-linux
+          version: 1.0.0
+          arm64_binary: examples/HelloMacOSLinux/target/aarch64-apple-darwin/release/hello-macos-linux
+          x86_64_binary: examples/HelloMacOSLinux/target/x86_64-apple-darwin/release/hello-macos-linux
+          out_dir: ${{ runner.temp }}/macos-dist
+          sign_mode: adhoc
+          make_dmg: 'true'
+          make_pkg: 'true'
+
+      - name: Scrub temporary Apple CLT SDK staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ios-on-linux-sdks"

@@ -1,190 +1,371 @@
-# iOS on Linux (`ios-linux/ios-on-linux`)
+# iOS & macOS on Linux (`ios-linux/ios-on-linux`)
 
-**Build, test, screenshot, and benchmark real ARM64 iOS apps on standard Linux — with zero macOS machines, zero GPUs, and 100% free GitHub-hosted Ubuntu runners.**
+**Build iOS apps, run/test iOS apps headlessly (`x86sim`), and build/sign/package macOS Desktop apps directly on standard free Linux (`ubuntu-24.04`) GitHub Actions runners — zero macOS runners required.**
 
-This repository is both:
-1. **A Turnkey Developer Toolkit:** Ready-to-use GitHub Actions workflows (`.github/workflows/`) and a verified SwiftUI/ObjC/AssetCatalog sample app (`examples/HelloIOSLinux`) pinned to our Final Golden OCI images.
-2. **A Complete Cold-Start Engineering & AI Agent Handoff:** Full architecture documentation, verified multi-SKU benchmark progressions (Baseline → Wave L), 14/14 app compatibility & production sign-off matrices, operating rules (`AGENTS.md`, `docs/OPERATING_RULES.md`), exact repo manifest (`docs/CURRENT_STATE_MANIFEST.md`), and Wave M roadmap (`docs/NEXT_WAVES_ROADMAP.md`).
+This repository is the **general-purpose platform, composite Actions library, reusable workflows, agent skills (`skills/`), and operational handbook** for any repository or autonomous coding agent targeting Apple platforms on Linux.
 
----
-
-## 1. Architecture Overview
-
-The `ios-linux` open-source stack runs unmodified ARM64 iOS Simulator binaries (including SwiftUI, UIKit, Metal, CoreAnimation, CoreGraphics, CoreData, WebKit, MapKit, and Kotlin/Compose Multiplatform) on standard x86-64 Linux with CPU Vulkan (Mesa Lavapipe):
-
-```text
-┌───────────────────────────────────────────────────────────────────────────┐
-│  1. Cross-Build Layer (Linux, Zero macOS)                                 │
-│  ios-linux/xtool  +  ios-linux/OpenAppleMacros  +  x86sim actool/ibtool   │
-│  SwiftPM / .xcodeproj / .xcworkspace / KMP-CMP / Metal .metallib / .car   │
-│  ──▶ Produces real ARM64 iOS Simulator .app & ARM64 iOS Device .ipa/.dSYM │
-└─────────────────────────────────┬─────────────────────────────────────────┘
-                                  ▼
-┌───────────────────────────────────────────────────────────────────────────┐
-│  2. Linux iOS 27.2 Simulator Runtime (ios-linux/x86sim)                   │
-│                                                                           │
-│  ┌──────────────────────────────┐   ┌──────────────────────────────────┐  │
-│  │ ARM64 → x86-64 JIT & AOT     │   │ Darwin / Mach Kernel Emulation   │  │
-│  │ ios-linux/dynarmic (0x5f)    │   │ ios-linux/darling + darlingserver│  │
-│  │ • Fastmem [base+idx*s+disp]  │   │ • Shared-lock Registry + pool    │  │
-│  │ • 256-entry ObjC & BLR ICs   │   │ • iosurfaced SHM fast paths      │  │
-│  │ • Inline ObjC ARC + FMA/FCMP │   │ • Jetsam SCHED_IDLE bg demotion  │  │
-│  └──────────────┬───────────────┘   └────────────────┬─────────────────┘  │
-│                 └─────────────────┬──────────────────┘                    │
-│                                   ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────────────┐  │
-│  │ Metal → Vulkan → Lavapipe Graphics Pipeline                         │  │
-│  │ mtlvk + ios-linux/metal2vulkan + bundled Mesa 26.2.5 Lavapipe       │  │
-│  │ • Scoped renderArea + Load-pass coalescing + unchanged-pass elision │  │
-│  │ • Quad hole-blit splitting + host linear BrokerPlane CPU strips     │  │
-│  │ • BlitBatch multi-region coalescing + zero-overhead CB-open barriers│  │
-│  └─────────────────────────────────────────────────────────────────────┘  │
-└───────────────────────────────────────────────────────────────────────────┘
-```
-
-### Pinned Final Golden OCI Images & Public Release Mirror
-- **`x86sim` (Final Golden OCI):** `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` (`ios-linux/x86sim@93913fcabd`, Wave L, `x86sim-0.11.0-276-g93913fca-x86_64.AppImage`, `kCodegenVersion=0x5f`)
-- **`x86sim` (Public Zero-Auth Release Mirror):** [`v0.11.0-wave-l`](https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l) (bit-identical AppImage, SHA-256 `e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e`)
-- **`xtool` (Linux iOS Cross-Builder):** `ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca` (`ios-linux/xtool@280c93a8c2`)
-  *(Note: `qualification-*-ci` GHCR packages are linked to `ios-linux/ios-linux-qualification`; public forks can pull the Final Golden `x86sim` AppImage directly from release `v0.11.0-wave-l` with zero auth.)*
+> **Bug Reports & Support Policy:** Report all toolchain, workflow, SDK-wiring, or runtime issues strictly at **[`ios-linux/ios-on-linux/issues`](https://github.com/ios-linux/ios-on-linux/issues)**. Do **not** file issues against external upstream repositories.
 
 ---
 
-## 2. Easy Quickstart (1-Click GitHub Actions & CLI Guide)
+## 1. Architecture & Capability Overview
 
-### A. Zero-Secret Starter Smoke (Runs Out of the Box on Any Fork)
-Every push and manual dispatch of [`.github/workflows/starter-smoke.yml`](.github/workflows/starter-smoke.yml) runs on a free `ubuntu-24.04` runner with **zero secrets**:
-- Enforces the 100% free Ubuntu runner policy (`scripts/check-free-runner-policy.py`).
-- Pulls, checksum-verifies, and unpacks both pinned `x86sim` and `xtool` OCI AppImages (zero FUSE required) and verifies `x86sim`, `mtlvk`, `darlingserver`, `libarm64jit.so`, bundled `lavapipe`, and `xtool`.
-- Cross-compiles `examples/HelloIOSLinux/Sources/HelloBridge/HelloBridge.m` to real **ARM64 iOS Simulator** and **ARM64 iOS Device** Mach-O objects on Ubuntu (`clang-18`) and verifies `MH_MAGIC_64` / `CPU_TYPE_ARM64` / `LC_BUILD_VERSION`.
-- Runs `swift test` on `examples/HelloIOSLinux` (`HelloCoreTests`).
+### Public Zero-Auth Toolchain Releases (Usable from Any External Repository)
 
-### B. Build Any iOS App on Linux (`build-ios-linux.yml` or CLI)
-Provide your authorized Apple Xcode SDK archive via secret `XCODE_SDK_TAR_ZST_URL` (never commit Apple SDK binaries to Git), then call the reusable workflow or run locally on Linux:
+All Linux toolchain binaries are published as **public GitHub Release assets with cryptographic `SHA256SUMS`** — any external GitHub repository can pull and verify them on `ubuntu-24.04` with zero org-private tokens or GHCR credentials:
+
+| Tool | Public Release Tag | Asset & Download URL | Pinned SHA-256 | Source Revision |
+|---|---|---|---|---|
+| **`xtool`** *(iOS/macOS cross-builder & SDK installer)* | [`xtool-280c93a8c`](https://github.com/ios-linux/ios-on-linux/releases/tag/xtool-280c93a8c) | [`xtool-x86_64.AppImage`](https://github.com/ios-linux/ios-on-linux/releases/download/xtool-280c93a8c/xtool-x86_64.AppImage) + [`SHA256SUMS`](https://github.com/ios-linux/ios-on-linux/releases/download/xtool-280c93a8c/SHA256SUMS) | `1284b002e34b00788b5929f49d836d69dc8c92c39ff02deb9bc387f78a15c7c2` | `ios-linux/xtool@280c93a8c2` |
+| **`x86sim`** *(ARM64 iOS Simulator on Linux, Wave L Golden)* | [`v0.11.0-wave-l`](https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l) | [`x86sim-0.11.0-276-g93913fca-x86_64.AppImage`](https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l/x86sim-0.11.0-276-g93913fca-x86_64.AppImage) + [`SHA256SUMS`](https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l/SHA256SUMS) | `e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e` | `ios-linux/x86sim@93913fcabd` *(kCodegen `0x5f`)* |
+| **`rcodesign`** *(Mach-O / `.app` / `.ipa` signer)* | `apple-codesign/0.29.0` | `apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz` | `dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002` | `0.29.0` |
+
+*(Org-internal OCI digest for `ios-linux/ios-linux-qualification`: `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` — bit-identical to `v0.11.0-wave-l`.)*
+
+### Capability Matrix: `nosdk` vs `apple-clt` vs Full Slim SDK (`XCODE_SDK_TAR_ZST_URL`)
+
+`ios-on-linux` never commits or redistributes proprietary Apple SDK headers. Choose one of three explicit SDK modes in [`actions/setup-apple-sdk`](actions/setup-apple-sdk/action.yml) (full matrix in [`docs/NOSDK_COVERAGE.md`](docs/NOSDK_COVERAGE.md) and machine-readable [`docs/nosdk-coverage.json`](docs/nosdk-coverage.json)):
+
+| Capability on `ubuntu-24.04` | `nosdk` *(0 secrets, 0 Apple downloads)* | `apple-clt` *(0 secrets, opt-in `accept_apple_clt_license: true`)* | `xcode-archive` *(`XCODE_SDK_TAR_ZST_URL` secret)* |
+|---|---|---|---|
+| **macOS C / C++ / POSIX Mach-O** (`arm64` + `x86_64`) | **Supported** (`sysroot/nosdk-darwin` + `libSystem.tbd` / `libobjc.tbd`) | **Full official `MacOSX.sdk`** | **Full official `MacOSX.sdk`** |
+| **macOS Objective-C / Rust / Tauri / CMake** (`AppKit`, `Security`, `ServiceManagement`, `ApplicationServices`, `libbsm`, `sys/acl.h`, `sys/xattr.h`) | Not covered *(see [`nosdk-coverage.json`](docs/nosdk-coverage.json))* | **Supported** *(fetches official ~70 MB `CLTools_macOSNMOS_SDK.pkg` directly from `swcdn.apple.com` at CI time)* | **Supported** |
+| **macOS Universal (`llvm-lipo`), `.app`, `rcodesign`, `.dmg`, `.pkg`** | **Supported** | **Supported** | **Supported** |
+| **macOS Swift (`swiftc` / SwiftPM)** | Not covered | Not covered *(no Swift stdlib in CLT SDK pkg)* | **Supported** (`xtool sdk install --slim`) |
+| **iOS ARM64 C/Obj-C Mach-O Codegen** | **Supported** (`.o` / minimal stubs) | N/A (`MacOSX.sdk` only) | **Supported** (full `.app` / `.ipa`) |
+| **iOS SwiftPM / SwiftUI / UIKit / Xcodeproj / KMP / Flutter / RN Build** | Not covered | N/A | **Supported** (`xtool` / `x86sim dev xcodebuild`) |
+| **iOS Headless Simulator Boot, Run, Test & Screenshot (`x86sim`)** | N/A *(needs `XCODE_SYSTEM_RESOURCES_PKG_URL`)* | N/A | **Supported** (with `XCODE_SYSTEM_RESOURCES_PKG_URL`) |
+
+### Reusable Building Blocks in This Repo
+
+| Component | Path | Purpose |
+|---|---|---|
+| **Composite Action: Toolchain** | [`actions/setup-toolchain`](actions/setup-toolchain/action.yml) | Installs public `xtool`, `x86sim`, `rcodesign`, `clang-18`, `lld-18`, `llvm-lipo`, `xorriso` with SHA-256 verification. |
+| **Composite Action: Apple SDK** | [`actions/setup-apple-sdk`](actions/setup-apple-sdk/action.yml) | Provisions `xcode-archive`, `apple-clt`, or `nosdk` and exports all Clang, Cargo, Swift, CMake, and `pkg-config` cross variables to `$GITHUB_ENV`. |
+| **Composite Action: macOS Packager** | [`actions/package-macos`](actions/package-macos/action.yml) | Builds universal Mach-O (`llvm-lipo`), assembles `.app`, signs via `rcodesign`, creates `.dmg` & `.pkg`, and verifies Mach-O headers. |
+| **Reusable Workflow: iOS Build** | [`.github/workflows/build-ios-linux.yml`](.github/workflows/build-ios-linux.yml) | Cross-builds & signs iOS Simulator or Device `.app` on `ubuntu-24.04`. |
+| **Reusable Workflow: macOS Build** | [`.github/workflows/build-macos-linux.yml`](.github/workflows/build-macos-linux.yml) | Cross-builds, signs, and packages macOS `.app` + `.dmg` + `.pkg` (`aarch64`, `x86_64`, or `universal`) on `ubuntu-24.04`. |
+| **Reusable Workflow: iOS Run** | [`.github/workflows/run-ios-x86sim.yml`](.github/workflows/run-ios-x86sim.yml) | Boots iOS Simulator in `x86sim`, installs/launches `.app`, captures stdout/stderr/`os_log`/crash reports/screenshots. |
+| **Agent Skills** | [`skills/`](skills/) | Drop-in `SKILL.md` skills for Codex, Claude Code, Gemini, T3, and Cursor. |
+
+---
+
+## 2. Playbook 1 — Building an iOS App on Linux (`ubuntu-24.04`)
+
+### Option A: Call the Reusable Workflow (SwiftPM / `xtool.yml`)
 
 ```yaml
 jobs:
-  build:
+  build-ios:
     uses: ios-linux/ios-on-linux/.github/workflows/build-ios-linux.yml@main
     with:
       app_path: examples/HelloIOSLinux
-      triple: arm64-apple-ios-simulator   # or arm64-apple-ios for device .ipa
+      platform: ios-simulator   # or 'ios' for arm64-apple-ios device builds
+      sdk_mode: xcode-archive
+      sign_mode: adhoc          # or 'p12' with APPLE_P12_BASE64 / APPLE_P12_PASSWORD
     secrets:
       XCODE_SDK_TAR_ZST_URL: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
 ```
 
-Supported project types on Ubuntu 24.04:
-- **SwiftPM (`xtool.yml`):** `xtool dev build --triple arm64-apple-ios-simulator`
-- **Xcode `.xcodeproj` / `.xcworkspace`:** `x86sim dev xcodebuild ...` (supports Swift, ObjC, ObjC++, C++23, `.appex` extensions, Metal `.metallib`, and `actool`/`ibtool` asset & storyboard compilation)
-- **Kotlin / Compose Multiplatform:** Build `ios_simulator_arm64` / `ios_arm64` frameworks via `kotlin-linux-apple` + `xtool` (`XTOOL_CASE_INSENSITIVE_SOURCESETS=1` when needed)
-- **Entitlements & App Groups:** Configured natively via `entitlementsOverrides` / `simulatorEntitlementsOverrides` in `xtool.yml`
+### Option B: Compose Directly in Any Job (SwiftPM, Xcodeproj, KMP, Flutter/RN, C/Obj-C/Rust)
 
-### C. Boot iOS 27.2 Simulator, Test, Automate & Screenshot (`run-ios-x86sim.yml` or CLI)
-Provide your authorized `XcodeSystemResources.pkg` via secret `XCODE_SYSTEM_RESOURCES_PKG_URL` and invoke [`.github/workflows/run-ios-x86sim.yml`](.github/workflows/run-ios-x86sim.yml) (`fidelity: 1x` for Fast CI `402×874`, or `fidelity: fast` for `2x` Retina `804×1748`):
+```yaml
+jobs:
+  ios-custom:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - uses: ios-linux/ios-on-linux/actions/setup-toolchain@main
+        with:
+          install_xtool: 'true'
+          install_x86sim: 'false'   # set 'true' if using x86sim dev xcodebuild
+          install_rcodesign: 'true'
+
+      - uses: ios-linux/ios-on-linux/actions/setup-apple-sdk@main
+        with:
+          platform: ios-simulator   # or 'ios' / 'all'
+          sdk_mode: xcode-archive
+          xcode_sdk_url: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
+
+      - name: Build & sign iOS app
+        run: |
+          # 1) SwiftPM / xtool.yml app:
+          (cd MyApp && TERM=dumb xtool dev build --triple arm64-apple-ios-simulator)
+
+          # 2) Xcode .xcodeproj / .xcworkspace (with install_x86sim: 'true'):
+          # x86sim dev xcodebuild -workspace App.xcworkspace -scheme App -sdk iphonesimulator build
+
+          # 3) Kotlin / Compose Multiplatform (iosSimulatorArm64 / iosArm64):
+          # Build KMP framework with kotlin-linux-apple, then link via xtool
+          # (export XTOOL_CASE_INSENSITIVE_SOURCESETS=1 if Gradle sources mix case).
+
+          # 4) C / Objective-C / CMake / Rust staticlib for iOS:
+          # clang-18 --target=arm64-apple-ios17.0-simulator -isysroot "$IPHONESIMULATOR_SDKROOT" -fobjc-arc -c src.m -o src.o
+          # cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_IOS_SIM"
+
+          # 5) Sign .app or .ipa on Linux with rcodesign:
+          rcodesign sign MyApp/xtool/*.app
+          # For Developer ID / Apple Distribution (.p12):
+          # rcodesign sign --p12-file cert.p12 --p12-password "$APPLE_P12_PASSWORD" MyApp/xtool/*.app
+```
+
+**Flutter & React Native notes:** Build the Dart/AOT or Metro JS bundle on Ubuntu (`flutter` / `node`), then compile and link the iOS Runner shell (`.xcodeproj` or SwiftPM host) using `xtool` or `x86sim dev xcodebuild` with `XCODE_SDK_TAR_ZST_URL`.
+
+---
+
+## 3. Playbook 2 — Running & Testing an iOS App on Linux (`x86sim`)
+
+### Option A: Call the Reusable Workflow
+
+```yaml
+jobs:
+  run-ios:
+    needs: build-ios
+    uses: ios-linux/ios-on-linux/.github/workflows/run-ios-x86sim.yml@main
+    with:
+      app_artifact_name: ios-app-bundle
+      bundle_id: org.ioslinux.hello-ios-linux
+      fidelity: 1x              # '1x' (402x874 Fast CI) or 'fast' (804x1748 2x Retina)
+      enable_passkit: false     # true sets X86SIM_ENABLE_PASSKIT=1 (passd/financed active)
+      keep_daemons: ''          # e.g. 'passd,financed,cloudd'
+      post_launch_script: |
+        x86sim --phone ci-device tap 200 320
+        sleep 2
+    secrets:
+      XCODE_SYSTEM_RESOURCES_PKG_URL: ${{ secrets.XCODE_SYSTEM_RESOURCES_PKG_URL }}
+```
+
+### Option B: Direct Headless CI Commands (`ubuntu-24.04`)
 
 ```bash
-# 1. Stage Apple simulator support & fetch iOS 27.2 runtime (24B8117)
+# 1. Host prep (Vulkan software Lavapipe + unprivileged user namespaces on Ubuntu 24.04)
+sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/x86sim
+sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+# 2. Required headless CI environment
+export X86SIM_DATA=/mnt/x86sim/data
+export X86SIM_CACHE=/mnt/x86sim/cache
+export X86SIM_APPLESIM=/mnt/x86sim/data/applesim
+export X86SIM_NO_AUTO_AOT=1
+export X86SIM_APP_AOT=0
+export A64_BOOTWATCH=0
+export A64_DROP=com.apple.PosterBoard
+# Optional daemon controls (passd/financed are paused by default for lower CI CPU):
+# export X86SIM_ENABLE_PASSKIT=1           # or pass --passkit to x86sim start
+# export X86SIM_KEEP_DAEMONS=passd,financed
+
+# 3. Stage Apple simulator support once & fetch iOS 27.2 runtime (24B8117)
 x86sim ctl xip applesim ./XcodeSystemResources.pkg --out "$X86SIM_APPLESIM"
 x86sim runtime fetch 24B8117
 
-# 2. Create & boot an iPhone 17 Pro simulator (1x Fast CI or 2x Retina)
-x86sim device create dev1 --model "iPhone 17 Pro" --runtime 24B8117 --fidelity 1x   # or --fidelity fast (2x)
-x86sim start dev1
-x86sim --phone dev1 wait home 600
+# 4. Create, boot, install, launch, interact & collect artifacts
+x86sim device create ci-dev --model "iPhone 17 Pro" --runtime 24B8117 --fidelity 1x
+x86sim start ci-dev > sim-boot.log 2>&1
+x86sim --phone ci-dev wait home 600
+x86sim --phone ci-dev install ./HelloIOSLinux.app
+x86sim --phone ci-dev launch org.ioslinux.hello-ios-linux > app-stdout.log 2>&1
+sleep 5
+x86sim --phone ci-dev tap 200 320
+x86sim --phone ci-dev screenshot ./screen.png
+x86sim --phone ci-dev log show --last 3m > os_log.txt || true
+find "$X86SIM_DATA" \( -name '*.ips' -o -name '*.crash' \) -exec cp {} ./crash-reports/ \; || true
 
-# 3. Install, launch, interact, inspect logs & screenshot
-x86sim --phone dev1 install ./HelloIOSLinux.app
-x86sim --phone dev1 launch org.ioslinux.hello-ios-linux
-x86sim --phone dev1 tap 200 320
-x86sim --phone dev1 screenshot ./screen.png
-x86sim --phone dev1 log show --last 2m
-
-# 4. Clean shutdown
-x86sim stop dev1
+# 5. Clean shutdown & wipe temporary Apple support files
+x86sim stop ci-dev
+rm -rf /mnt/x86sim/data/applesim
 ```
 
-> **PassKit Daemons:** `passd` and `financed` are paused by default on CI for lower idle CPU; enable with `--passkit`, `X86SIM_ENABLE_PASSKIT=1`, `X86SIM_KEEP_DAEMONS`, or automatic PassKit entitlement detection.
+---
+
+## 4. Playbook 3 — Building, Signing & Packaging a macOS App on Linux (`ubuntu-24.04`)
+
+Supports **`aarch64-apple-darwin` (Apple Silicon)**, **`x86_64-apple-darwin` (Intel)**, and **Universal (fat) Mach-O** across **Rust/Tauri**, **Objective-C / C / C++**, **CMake**, and **Swift** — including full macOS native frameworks (`AppKit`, `Security`, `Security/AuthSession.h`, `ServiceManagement`, `ApplicationServices`, `CommonCrypto`, `libbsm`).
+
+### Option A: Call the Reusable Workflow (Zero Secrets with `apple-clt`, or Owner `XCODE_SDK_TAR_ZST_URL`)
+
+```yaml
+jobs:
+  build-macos:
+    uses: ios-linux/ios-on-linux/.github/workflows/build-macos-linux.yml@main
+    with:
+      app_name: HelloMacOSLinux
+      bundle_id: org.ioslinux.hello-macos-linux
+      version: 1.0.0
+      project_path: examples/HelloMacOSLinux
+      build_system: rust-cargo          # 'rust-cargo', 'cmake', or 'custom'
+      binary_name: hello-macos-linux
+      targets: universal                # 'universal', 'aarch64-apple-darwin', or 'x86_64-apple-darwin'
+      sdk_mode: apple-clt               # or 'xcode-archive' (with XCODE_SDK_TAR_ZST_URL) or 'nosdk'
+      accept_apple_clt_license: true    # required opt-in for apple-clt (accepts Apple SDK agreement)
+      macos_deployment_target: '15.0'
+      sign_mode: adhoc                  # or 'p12' with APPLE_P12_BASE64 / APPLE_P12_PASSWORD
+      make_dmg: true
+      make_pkg: true
+```
+
+### Option B: Compose Directly in Any Repository (Rust/Tauri, C/Obj-C, CMake, Swift)
+
+```yaml
+jobs:
+  macos-on-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - uses: ios-linux/ios-on-linux/actions/setup-toolchain@main
+        with:
+          install_xtool: 'false'        # set 'true' if building Swift with xcode-archive
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ios-linux/ios-on-linux/actions/setup-apple-sdk@main
+        with:
+          platform: macos
+          sdk_mode: apple-clt           # or 'xcode-archive' with xcode_sdk_url: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+
+      # All CC_*, CXX_*, AR_*, CFLAGS_*, CXXFLAGS_*, OBJCFLAGS_*, BINDGEN_EXTRA_CLANG_ARGS_*,
+      # CARGO_TARGET_*_LINKER, CARGO_TARGET_*_RUSTFLAGS, SDKROOT, MACOSX_SDKROOT,
+      # CMAKE_TOOLCHAIN_MACOS_*, SWIFT_MACOS_*_FLAGS, and PKG_CONFIG_* are now exported in $GITHUB_ENV!
+      - name: Build ARM64 & x86_64 macOS binaries (Rust/Tauri + native Obj-C frameworks)
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          # CMake alternative:
+          # cmake -S . -B build-arm64 -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_MACOS_ARM64" && cmake --build build-arm64
+          # Raw Clang / Obj-C alternative:
+          # clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64
+
+      - name: Assemble Universal .app, sign with rcodesign, package .dmg & .pkg
+        uses: ios-linux/ios-on-linux/actions/package-macos@main
+        with:
+          app_name: MyDesktopApp
+          bundle_id: com.example.MyDesktopApp
+          version: 1.0.0
+          arm64_binary: target/aarch64-apple-darwin/release/my-app
+          x86_64_binary: target/x86_64-apple-darwin/release/my-app
+          out_dir: dist/macos
+          sign_mode: adhoc              # or 'p12' with p12_base64 / p12_password
+          make_dmg: 'true'
+          make_pkg: 'true'
+```
+
+### Standardized Variables Exported by `actions/setup-apple-sdk`
+
+- **SDK roots & targets:** `APPLE_SDK_MODE`, `SDKROOT`, `MACOSX_SDKROOT`, `IPHONEOS_SDKROOT`, `IPHONESIMULATOR_SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`
+- **C / C++ / Objective-C / bindgen (`cc-rs`, `bindgen`, Makefiles):** `CC_aarch64_apple_darwin`, `CXX_aarch64_apple_darwin`, `AR_aarch64_apple_darwin`, `CFLAGS_aarch64_apple_darwin`, `CXXFLAGS_aarch64_apple_darwin`, `OBJCFLAGS_aarch64_apple_darwin`, `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin` (plus identical `*_x86_64_apple_darwin` set)
+- **Rust / Cargo / Tauri:** `CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER`, `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS`, `CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER`, `CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS`
+- **Swift & CMake:** `SWIFT_MACOS_ARM64_FLAGS`, `SWIFT_MACOS_X86_64_FLAGS`, `SWIFT_IOS_SIM_FLAGS`, `SWIFT_IOS_DEVICE_FLAGS`, `CMAKE_TOOLCHAIN_MACOS_ARM64`, `CMAKE_TOOLCHAIN_MACOS_X86_64`, `CMAKE_TOOLCHAIN_IOS_SIM`, `CMAKE_TOOLCHAIN_IOS_DEVICE`
+- **`pkg-config` isolation:** `PKG_CONFIG_ALLOW_CROSS=1`, `PKG_CONFIG_SYSROOT_DIR="$SDKROOT"`, `PKG_CONFIG_LIBDIR="$SDKROOT/usr/lib/pkgconfig"`
 
 ---
 
-## 3. Complete Performance Progression (Baseline → Wave L)
+## 5. SDK Provisioning & Secrets Guide
 
-All measurements use the canonical **`150s ABBA` paired Compose + real on-screen software keyboard benchmark** (`mtlvk-paired-ab.yml`, `arm_b_direct_vkmtl=backboardd,Qualification`, `mtlvk_diag=none`, `0` bad/black/corrupt/renderer/guest faults) on free 4-vCPU GitHub-hosted `ubuntu-24.04` runners against the immutable PR #74 `Arm A` baseline (`x86sim@1190fd96`, `sha256:1457bbb95496...`).
+1. **Zero-secret macOS Desktop builds (`sdk_mode: apple-clt`):**
+   - Set `sdk_mode: apple-clt` and `accept_apple_clt_license: true`.
+   - Runs [`scripts/fetch-macos-sdk.py`](scripts/fetch-macos-sdk.py), fetching Apple's public ~70 MB `CLTools_macOSNMOS_SDK.pkg` directly from `swscan.apple.com` / `swcdn.apple.com` at CI time (verifies `xar` Payload checksum, extracts `MacOSX<ver>.sdk` into `$RUNNER_TEMP`, never committed or redistributed).
+2. **Owner Unified Slim Xcode SDK (`sdk_mode: xcode-archive`, required for Swift / iOS apps):**
+   - Generate a compact archive once from your authorized `Xcode.app`:
+     ```bash
+     # Unified iPhoneOS + iPhoneSimulator + MacOSX + Swift resources:
+     ./scripts/create-slim-xcode-sdk.sh /Applications/Xcode.app ./xcode-sdk-slim.tar.zst
 
-- **Steady-State Rendering:** **`~59 Hz`** (60 Hz vsync-locked `p50 = 16.67 ms`) between software keyboard bursts on both `1x` and `2x`.
-- **Headline Resource Wins (Arm A → Final Golden Arm B):**
-  - Peak app RSS cut by **`-100 to -145 MiB`** (**`374.5 MiB`** on `2x` Xeon 6975P-C, **`380–384 MiB`** on `1x`).
-  - Host CPU busy cut to **`29.1%–34.8%`** on `1x` (**`~65–71%` host CPU IDLE!**).
-  - `iosurfaced` CPU cut **`-71%`** (`12.5% → 2.7–3.6%`) via SHM fast paths (`Wave C2`).
-  - `darlingserver` CPU cut **`-68%`** (`28.6% → 8.2–8.7%`) via batching, SHM offloads, and lock cleanup (`Waves B–L`).
-
-### 3.1 `1x` Fast CI Mode (`402×874`) Progression Across Runner CPU SKUs
-
-| Wave | Run ID | Runner CPU SKU | `compose_clock_hz` (`A → B`, **`B − A`**) | `simfb_hz` (Arm B) | `p50 / p95 / p99` (ms) | Host CPU Busy | Peak App RSS | Faults |
-|---|---|---|---:|---:|---|---:|---:|---:|
-| **Wave A** | `48248320505` | Intel Xeon 6975P-C | `48.592 → 53.076` (**`+4.484`**) | `54.647` | `16.67 / 23.42 / 70.08` | `31.7%` | `405.4 MiB` | `0` |
-| **Wave B+C1** | `48292341042` | Intel Xeon 6975P-C | `48.485 → 53.046` (**`+4.561`**) | `54.430` | `16.67 / 24.21 / 69.37` | `32.1%` | `407.2 MiB` | `0` |
-| **Wave C2** | `48300523336` | Intel Xeon 8573C | `42.775 → 49.779` (**`+7.004`**) | `51.700` | `16.67 / 33.33 / 90.35` | `42.0%` | `534.4 MiB` | `0` |
-| **Wave D** | `48305993033` | Intel Xeon 6975P-C | `48.292 → 53.273` (**`+4.981`**) | `54.663` | `16.67 / 25.26 / 66.72` | `31.9%` | `401.8 MiB` | `0` |
-| **Wave E** | `48314685560` | AMD EPYC 9V74 | `44.934 → 51.804` (**`+6.871`**) | `53.393` | `16.67 / 25.71 / 84.03` | `37.6%` | `476.8 MiB` | `0` |
-| **Wave F** | `48324278841` | AMD EPYC 9V45 | `46.959 → 53.989` (**`+7.031`**) | `55.207` | `16.67 / 24.98 / 63.50` | `31.1%` | `434.9 MiB` | `0` |
-| **Wave G+H** | `48334988335` | Intel Xeon 6975P-C | `48.502 →` **`54.066`** (**`+5.564`**) | **`55.437`** | `16.67 / 23.92 /` **`60.62`** | **`29.1%`** | **`380.0 MiB`** | `0` |
-| **Wave I+J** | `48357513664` | Intel Xeon 6975P-C | `47.685 → 53.506` (**`+5.821`**) | `54.967` | `16.67 /` **`23.69`** `/ 66.67` | `32.9%` | `384.4 MiB` | `0` |
-| **Wave K** | `48370450333` | Intel Xeon 8573C | `44.237 → 52.133` (**`+7.895`**) | `53.663` | `16.67 / 25.60 / 77.45` | `34.8%` | `547.0 MiB` | `0` |
-| **Wave L (Golden)** | `48390260012` | AMD EPYC 7763 | `37.813 → 48.684` (**`+10.871`**) | `49.660` | `16.67 / 33.33 / 103.97` | `48.1%` | `510.7 MiB` | `0` |
-
-### 3.2 `2x` Retina Quality Mode (`804×1748`) Progression Across Runner CPU SKUs
-
-| Wave | Run ID | Runner CPU SKU | `compose_clock_hz` (`A → B`, **`B − A`**) | `simfb_hz` (Arm B) | `p50 / p95 / p99` (ms) | Host CPU Busy | Peak App RSS | Faults |
-|---|---|---|---:|---:|---|---:|---:|---:|
-| **Inv 164** | `48219169172` | Intel Xeon 6975P-C | `46.092 → 50.718` (**`+4.627`**) | `51.607` | `16.67 / 33.33 / 85.00` | `59.5%` | `405.4 MiB` | `0` |
-| **Wave A** | `48248303915` | Intel Xeon 6975P-C | `45.742 → 51.157` (**`+5.415`**) | `52.073` | `16.67 / 33.33 / 83.33` | `59.0%` | `409.9 MiB` | `0` |
-| **Wave B+C1** | `48292324584` | AMD EPYC 7763 | `34.976 → 44.587` (**`+9.611`**) | `42.410` | `16.67 / 48.44 / 134.33` | `75.3%` | `543.8 MiB` | `0` |
-| **Wave C2** | `48300505065` | AMD EPYC 9V74 | `41.304 → 49.801` (**`+8.497`**) | `49.100` | `16.67 / 33.33 / 93.59` | `64.0%` | `546.4 MiB` | `0` |
-| **Wave D** | `48305974854` | Intel Xeon 6975P-C | `45.912 → 51.389` (**`+5.477`**) | `52.030` | `16.67 / 33.33 / 84.38` | `58.9%` | `405.0 MiB` | `0` |
-| **Wave F** | `48324270137` | AMD EPYC 9V74 | `39.404 → 50.084` (**`+10.680`**) | `49.067` | `16.67 / 33.33 / 93.07` | `66.6%` | `571.8 MiB` | `0` |
-| **Wave G+H** | `48334966950` | Intel Xeon 6975P-C | `45.872 →` **`52.309`** (**`+6.437`**) | **`53.420`** | `16.67 /` **`29.10`** `/` **`75.79`** | **`57.3%`** | `381.8 MiB` | `0` |
-| **Wave I** | `48343299033` | AMD EPYC 7763 | `35.070 → 46.906` (**`+11.836`**) | `44.447` | `16.67 / 33.61 / 114.64` | `73.9%` | `575.9 MiB` | `0` |
-| **Wave I+J** | `48357494500` | Intel Xeon 6975P-C | `45.348 → 51.866` (**`+6.517`**) | `52.393` | `16.67 / 33.33 / 78.66` | `60.3%` | **`374.5 MiB`** | `0` |
-| **Wave K** | `48367626219` | AMD EPYC 9V74 | `35.602 → 46.618` (**`+11.016`**) | `42.990` | `16.67 / 33.33 / 126.11` | `72.9%` | `470.0 MiB` | `0` |
-| **Wave L (Golden)** | `48390231427` | AMD EPYC 9V45 | `46.041 →` **`53.325`** (**`+7.284`**) | **`54.723`** | `16.67 /` **`26.55`** `/` **`66.69`** | **`51.9%`** | `385.1 MiB` | `0` |
-
-### 3.3 Wave L Graphics Telemetry Highlights (`mtlvk.log`)
-- **All-Time `2x` World Record (`48390231427`, AMD EPYC 9V45, `0` faults, `0` unobserved frames):** `compose_clock_hz 46.041 → 53.325 Hz (+7.284 Hz)`, `simfb_hz 46.343 → 54.723 Hz (+8.380 Hz)`, all-time `2x` low `p95 = 26.55 ms`, first `2x` run at `4× vsync` (`p99 = 66.69 ms`, `-65.6 ms`), `51.9%` host CPU busy (**`48.1%` host CPU IDLE on 2x Retina**), and `385.1 MiB` peak RSS (`-177.2 MiB`).
-- **All-Time EPYC 7763 `1x` Record (`48390260012`, `0` faults):** `compose_clock_hz 37.813 → 48.684 Hz (+10.871 Hz)`, `simfb_hz 37.820 → 49.660 Hz (+11.840 Hz)`, `p95 61.12 → 33.33 ms`, `p99 207.35 → 103.97 ms (-103.4 ms)`, `darlingserver` CPU `-61.3%` (`37.11% → 14.36%`), `iosurfaced` `-70.5%` (`15.43% → 4.55%`), `backboardd` `-34.9%` (`30.13% → 19.60%`).
-- **`conn2` `L2-C` Elision & Coalescing:** `unchanged_subpasses_elided` jumped to `2,870–3,834` on `2x` (`+90%` vs Wave I+J) and `4,443–4,565` on `1x`, with `coalesced_load_passes = 2,311–2,397` (`2x`) / `2,047–2,189` (`1x`), `quad_hole_blits_bypassed = 9,411–9,460` (`2x`), and `scoped_ra_saved_mpx = 32.7–33.5 Gpx` (`2x`).
-- **`conn3` `L1` `skia_solid` Diagnostic Payoff:** Verified `pso=0xd8`/`0xf7` and printed exact SPIR-V `describe_chain` for `pso=0x12`/`0x11` and `pso=0xfe`/`0x20f` (documented in [docs/NEXT_WAVES_ROADMAP.md](docs/NEXT_WAVES_ROADMAP.md) for Wave M).
+     # Or macOS-only compact archive:
+     ./scripts/create-slim-xcode-sdk.sh --macos-only /Applications/Xcode.app ./macosx-sdk-slim.tar.zst
+     ```
+   - Upload to private object storage / pre-signed URL (NEVER commit to Git) and wire the secret:
+     ```bash
+     gh secret set XCODE_SDK_TAR_ZST_URL --repo <owner>/<repo> --body '<private-url>'
+     ```
+3. **iOS Simulator Runtime Support (`run-ios-x86sim.yml`):**
+   - Wire your authorized `XcodeSystemResources.pkg` URL as `XCODE_SYSTEM_RESOURCES_PKG_URL`.
+4. **Signing Secrets (Developer ID / Apple Distribution via `rcodesign`):**
+   - `APPLE_P12_BASE64`: `base64 -w0 DeveloperID.p12`
+   - `APPLE_P12_PASSWORD`: `.p12` export passphrase
+   - Always scrub temporary `.p12` and SDK staging directories in `if: always()`.
 
 ---
 
-## 4. 14/14 App Compatibility & Production Sign-Off Matrix
+## 6. Reusable Agent Skills (`skills/`)
 
-### 4.1 Independent 14-App Compatibility Campaign (100% Ubuntu 24.04, Zero App Source Edits)
+Autonomous coding agents (Codex, Claude Code, Gemini, T3, Cursor) can install all three operational skills in one command:
 
-| # | Application | Tech Stack | Ubuntu Build | `x86sim` Runtime / UI | Verdict |
-|---:|---|---|---|---|---|
-| **01** | **Kira Manga** (`kira-manga/kira-app`) | KMP + Compose Multiplatform + UIKit | **PASS** (139 MB ARM64 `.app`) | **PASS** launch, render, onboarding, theme | **Qualified** |
-| **02** | **Mobile Release Kit** (`Apdelrahman1911/mobile-release-kit`) | Rust/Tauri 2 + ObjC/Cocoa (macOS target) | **PASS** signed ARM64 `.app` + `.dmg` | **PASS** 2,633/2,633 tests (macOS build target) | **Qualified** |
-| **03** | **App 03** *(private KMP/CMP iOS app, anonymized)* | Kotlin + Compose Multiplatform | **PASS** (Debug sim `.app`) | **PASS** launch, render, 10/10 lifecycle | **Qualified** |
-| **04** | **App 04** *(private Android-only app, anonymized)* | Gradle Android (no iOS target) | N/A | N/A | **Out of Scope** |
-| **05** | **Ice Cubes** (`Dimillian/IceCubesApp`) | SwiftUI + SwiftPM (13 pkgs, 4 `.appex`) | **PASS** (269 MB `.app` + `.ipa` + `.dSYM`, 63/64 tests) | **PASS** install, launch, AX & UI journeys | **Qualified** |
-| **06** | **NetNewsWire** (`Ranchero-Software/NetNewsWire`) | Swift/UIKit + SwiftPM (18 pkgs) | **PASS** (Debug/Release `.app` + `.ipa` + `.dSYM`) | **PASS** feed add, timeline parse, star, persistence | **Qualified** |
-| **07** | **PeopleInSpace** (`joreilly/PeopleInSpace`) | KMP + SwiftUI + Compose + MapKit + SQLDelight | **PASS** (ARM64 `.app`) | **PASS** astronauts, ISS MapKit tab, persistence (`1x`/`2x`) | **Qualified** |
-| **08** | **Firefox for iOS** (`mozilla-mobile/firefox-ios`) | Swift/ObjC workspace + 6 `.appex` | **PASS** (`xcodebuild` rc=0, 385 MB `Client.app`) | **PASS** install, foreground launch, onboarding UI | **Qualified** |
-| **09** | **VLC for iOS** (`videolan/vlc-ios`) | ObjC/Swift + CocoaPods (86 targets) + VLCKit | **PASS** (168 MB `.app`, installs) | `SIGABRT` in VLCKit dyld init (tracked) | **Build Qualified** |
-| **10** | **Organic Maps** (`organicmaps/organicmaps`) | 43 Xcode projects, C++23/ObjC++/Swift + 13 Metal shaders | **PASS** (~210 MB `.app`, 596 KB `.metallib`) | **PASS** live Metal Paris/Seine map, GPS, pan/pinch (`1x`/`2x`) | **Qualified** |
-| **11** | **WireGuard** (`WireGuard/wireguard-apple`) | Swift + Go + NetworkExtension | **PASS** (`.app` + `.ipa` + `.dSYM`) | Faithfully hits iOS 27.2 mandatory `UIScene` assertion | **Build Qualified** |
-| **12** | **Nextcloud** (`nextcloud/ios`) | Swift/ObjC workspace + File Provider + Share | **PASS** (392 MB `.app`, 103 MB `.ipa`, `.xcarchive`) | **PASS** auth login, remote browse, preview, File Provider | **Qualified** |
-| **13** | **Home Assistant** (`home-assistant/iOS`) | 61-target workspace + SwiftGen | Platform fixes verified; app's `Run SwiftGen` requires macOS binary | N/A | **App-Owned Blocker** |
-| **14** | **Wikipedia** (`wikimedia/wikipedia-ios`) | Workspace + 4 SwiftPM pkgs + CoreData + Rive | **PASS** package stack (`14.6 MB Assets.car`, CoreData, 117 `.lproj`) | **PASS** package stack runtime/AX/CoreData/Rive | **Package Layer Qualified** |
+```bash
+# Install into ~/.codex/skills, ~/.claude/skills, or a project's .agents/skills:
+curl -fsSL https://raw.githubusercontent.com/ios-linux/ios-on-linux/main/scripts/install-skills.sh | bash -s -- --dest .agents/skills
+```
 
-### 4.2 Production KMP/CMP Apps (UITA) & Multi-Device Multiplayer Sign-Offs
-- **5/5 Production ARM64 iPhoneOS Release `.ipa` + `.dSYM` builds on Ubuntu 24.04 (`ios-linux/xtool`):** **Veyra**, **Parlor**, **NativeCmpKit**, **PassVault**, **KiraBot** (`47616830350`, `47618976463`, `47646344156`, `47648342148`).
-- **UI Test Actions (`ui-test-actions`) End-to-End Qualification:** NativeCmpKit Tablet (`8/8`), PassVault (`21/22` including cold-restart, encrypted Room DB, biometric fallback, `8/8` OCR, `0` leaks), KiraBot (`18/22` including `keychain_provider`), Veyra (`6/7` non-media gates).
-- **2-Device & Multi-Device `Parlor` Multiplayer on a Single Runner (`parlor-multiplayer-qualify.yml`):** Verified passing over Noise XX v2 P2P mesh with reconnect & away-marker clearing (`48226093577`, plus 2-seat/3-seat same-runner & 4-seat cross-runner WireGuard `47672174125` / `47670389016`).
+| Skill | Directory | What It Teaches an Agent |
+|---|---|---|
+| **`ios-on-linux-setup`** | [`skills/ios-on-linux-setup/SKILL.md`](skills/ios-on-linux-setup/SKILL.md) | Audit any repo, pick `nosdk` vs `apple-clt` vs `xcode-archive`, install SHA-256-verified public `xtool` & `x86sim`, and wire free `ubuntu-24.04` Actions workflows. |
+| **`macos-build-on-linux`** | [`skills/macos-build-on-linux/SKILL.md`](skills/macos-build-on-linux/SKILL.md) | Cross-compile, link, sign (`rcodesign`), and package (`.app`/`.dmg`/`.pkg`) macOS apps (`aarch64` & `x86_64`) across Rust/Tauri, Obj-C/C/C++, CMake, and Swift. |
+| **`ios-build-and-run-on-linux`** | [`skills/ios-build-and-run-on-linux/SKILL.md`](skills/ios-build-and-run-on-linux/SKILL.md) | Cross-build & sign iOS apps and run/verify them headlessly inside `x86sim` on `ubuntu-24.04` (logs, screenshots, crash reports, PassKit/daemon controls). |
 
 ---
 
-## 5. Resuming Engineering Work (Wave M+)
+## 7. Troubleshooting & Error-to-Fix Reference
 
-Start with [`AGENTS.md`](AGENTS.md), then [`docs/OPERATING_RULES.md`](docs/OPERATING_RULES.md), [`docs/CURRENT_STATE_MANIFEST.md`](docs/CURRENT_STATE_MANIFEST.md), and [`docs/NEXT_WAVES_ROADMAP.md`](docs/NEXT_WAVES_ROADMAP.md).
+| Symptom / Exact Error | Root Cause | Exact Fix |
+|---|---|---|
+| `/usr/include/stdint.h:26:10: fatal error: 'bits/libc-header-start.h' file not found` | Clang fell back to Ubuntu host glibc `/usr/include` because `-isysroot` / `--sysroot` was missing or lacked `stdint.h`. | Run `actions/setup-apple-sdk` (always passes both `-isysroot "$SDKROOT" --sysroot="$SDKROOT"` and includes `stdint.h` even in `nosdk` mode). |
+| `fatal error: 'Security/Security.h' file not found` (or `AppKit/AppKit.h`, `ServiceManagement/ServiceManagement.h`) | Using `sdk_mode: nosdk`, which intentionally excludes proprietary macOS frameworks. | Switch to `sdk_mode: apple-clt` + `accept_apple_clt_license: 'true'` (zero secrets!) or `sdk_mode: xcode-archive` (`XCODE_SDK_TAR_ZST_URL`). Check [`docs/nosdk-coverage.json`](docs/nosdk-coverage.json). |
+| `ld64.lld: error: unable to find library -lSystem` or `-lbsm` / `-framework Security` | Missing Darwin `.tbd` link stubs in sysroot, or Cargo linker not forwarding `-isysroot` + `-fuse-ld=lld`. | Use `actions/setup-apple-sdk` (exports `CARGO_TARGET_*_LINKER` wrapper with `-isysroot "$MACOSX_SDKROOT" -fuse-ld=lld` and `AR_*=llvm-ar-18`). |
+| `error: 'ARC' / '@autoreleasepool' undeclared` in `.m` build | Objective-C ARC flag omitted in `cc-rs` / Clang. | Pass `-fobjc-arc` (`cc::Build::new().flag("-fobjc-arc")`). |
+| `ghcr.io/ios-linux/qualification-xtool-ci: not found` | Legacy private org GHCR package reference used from an external repository. | Use `actions/setup-toolchain@main` or the public release URL `https://github.com/ios-linux/ios-on-linux/releases/download/xtool-280c93a8c/xtool-x86_64.AppImage`. |
+| `git` or `curl` fails with TLS/HTTP2 symbol error inside `xtool` steps | `xtool` AppImage's bundled `libnghttp2` in `LD_LIBRARY_PATH` leaked into child host `git`/`curl`. | Use `actions/setup-toolchain@main`, which automatically installs clean host `LD_LIBRARY_PATH` wrappers for `git` and `curl`. |
+| `x86sim` fails to start on `ubuntu-24.04` (`Operation not permitted` / userns) | Ubuntu 24.04 AppArmor restricts unprivileged user namespaces by default. | Run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before `x86sim start` (and restore in `if: always()`). |
+| `x86sim wait home` times out or app exits with `SIGKILL` | Default boot watchdog fired during cold JIT boot or `LP_NUM_THREADS` oversubscribed 4-vCPU runner. | Export `A64_BOOTWATCH=0 X86SIM_NO_AUTO_AOT=1 X86SIM_APP_AOT=0 A64_DROP=com.apple.PosterBoard`; keep default Lavapipe threads (`LP_NUM_THREADS=1` for multi-device). |
+
+---
+
+## 8. Performance Progression (`x86sim`, Baseline → Wave L Golden)
+
+Canonical **`150s ABBA` paired Compose + real on-screen software keyboard benchmarks** (`arm_b_direct_vkmtl=backboardd,Qualification`, `0` bad/black/corrupt/renderer/guest faults) on free 4-vCPU `ubuntu-24.04` runners vs immutable Arm A baseline (`x86sim@1190fd96`):
+
+- **Steady-State Rendering:** **`~59 Hz`** (`p50 = 16.67 ms`, 60 Hz vsync-locked) between keyboard typing bursts on both `1x` and `2x`.
+- **Wave L Final Golden (`v0.11.0-wave-l`, `x86sim@93913fcabd`):**
+  - **`2x` Retina (`804×1748`, AMD EPYC 9V45, `48390231427`) — All-Time `2x` World Record:** `46.041 →` **`53.325 Hz` (`+7.284 Hz`)**, `simfb` **`54.723 Hz` (`+8.380 Hz`)**, `p95` **`26.55 ms`**, `p99` **`66.69 ms` (`-65.6 ms`)**, `51.9%` host CPU busy (`48.1%` idle!), `385.1 MiB` peak RSS (`-177.2 MiB`), `0` faults, `0` unobserved frames.
+  - **`1x` Fast CI (`402×874`, AMD EPYC 7763, `48390260012`) — All-Time EPYC 7763 `1x` Record:** `37.813 →` **`48.684 Hz` (`+10.871 Hz`)**, `simfb` **`49.660 Hz` (`+11.840 Hz`)**, `p95 33.33 ms`, `p99 103.97 ms (-103.4 ms)`, `darlingserver` CPU `-61.3%`, `iosurfaced` `-70.5%`, `0` faults.
+  - **Best `1x` Xeon 6975P-C (Wave G+H / I+J, `48334988335` / `48357513664`):** `54.066 Hz` (`+5.821 Hz` Xeon `B−A`), `simfb 55.437 Hz`, `p95 23.69 ms`, `p99 60.62 ms`, `29.1%` host CPU busy (`70.9%` idle!), `380.0 MiB` peak RSS.
+
+*(Full Wave A → Wave L per-SKU benchmark archive: [`docs/CURRENT_STATE_MANIFEST.md`](docs/CURRENT_STATE_MANIFEST.md).)*
+
+---
+
+## 9. Honest Verified Compatibility & Qualification Matrix
+
+Every Linux-runner verdict below reflects **actual `ubuntu-24.04` GitHub Actions evidence** (never conflating macOS-runner workflows with `ios-on-linux`):
+
+| # | Application | Target & Stack | Linux-Runner (`ubuntu-24.04`) Evidence | Verdict |
+|---:|---|---|---|---|
+| **01** | **Kira Manga** (`kira-manga/kira-app`) | iOS · KMP + Compose Multiplatform + UIKit | Built 139 MB ARM64 `.app` on Ubuntu; launched & rendered onboarding/theme in `x86sim` | **iOS Linux-Qualified** |
+| **02** | **Mobile Release Kit** (`Apdelrahman1911/mobile-release-kit`) | macOS Desktop · Rust/Tauri 2 + Obj-C (`Security`, `AppKit`, `ServiceManagement`, `libbsm`) | MRK's production signed/notarized `.app`/`.dmg` is built on **macOS runners** (`macOS / main-release-build`), not by `ios-on-linux`. On `ubuntu-24.04`, `ios-on-linux` qualifies the general macOS cross-build + signing + `.app`/`.dmg`/`.pkg` pipeline (`aarch64` & `x86_64`) against all required MRK frameworks (`Security`, `AuthSession`, `AppKit`, `ApplicationServices`, `ServiceManagement`, `libbsm`, `sys/acl.h`, `sys/xattr.h`) via `sdk_mode: apple-clt` or `xcode-archive` (see [`examples/HelloMacOSLinux`](examples/HelloMacOSLinux/) & `starter-smoke.yml`) | **macOS Linux Pipeline Ready** *(MRK prod release still on macOS runners)* |
+| **03** | **App 03** *(private KMP/CMP iOS app)* | iOS · Kotlin + Compose Multiplatform | Built Debug sim `.app` on Ubuntu; passed 10/10 lifecycle checks in `x86sim` | **iOS Linux-Qualified** |
+| **04** | **App 04** *(private Android-only app)* | Android · Gradle (no Apple target) | N/A | **Out of Scope** |
+| **05** | **Ice Cubes** (`Dimillian/IceCubesApp`) | iOS · SwiftUI + SwiftPM (13 pkgs, 4 `.appex`) | Built 269 MB `.app` + `.ipa` + `.dSYM` on Ubuntu (63/64 tests); passed install, launch, AX & UI journeys in `x86sim` | **iOS Linux-Qualified** |
+| **06** | **NetNewsWire** (`Ranchero-Software/NetNewsWire`) | iOS · Swift/UIKit + SwiftPM (18 pkgs) | Built Debug/Release `.app` + `.ipa` + `.dSYM` on Ubuntu; passed feed add, timeline parse, star & persistence in `x86sim` | **iOS Linux-Qualified** |
+| **07** | **PeopleInSpace** (`joreilly/PeopleInSpace`) | iOS · KMP + SwiftUI + Compose + MapKit + SQLDelight | Built ARM64 `.app` on Ubuntu; passed astronauts, ISS MapKit tab & persistence (`1x`/`2x`) in `x86sim` | **iOS Linux-Qualified** |
+| **08** | **Firefox for iOS** (`mozilla-mobile/firefox-ios`) | iOS · Swift/ObjC workspace + 6 `.appex` | Built 385 MB `Client.app` (`xcodebuild` rc=0) on Ubuntu; passed install, launch & onboarding UI in `x86sim` | **iOS Linux-Qualified** |
+| **09** | **VLC for iOS** (`videolan/vlc-ios`) | iOS · ObjC/Swift + CocoaPods (86 targets) + VLCKit | Built 168 MB `.app` on Ubuntu & installed; `SIGABRT` in VLCKit dyld init (tracked) | **Build Qualified** |
+| **10** | **Organic Maps** (`organicmaps/organicmaps`) | iOS · 43 Xcode projects, C++23/ObjC++/Swift + 13 Metal shaders | Built ~210 MB `.app` + 596 KB `.metallib` on Ubuntu; rendered live Metal Paris/Seine map with GPS & pan/pinch (`1x`/`2x`) in `x86sim` | **iOS Linux-Qualified** |
+| **11** | **WireGuard** (`WireGuard/wireguard-apple`) | iOS · Swift + Go + NetworkExtension | Built `.app` + `.ipa` + `.dSYM` on Ubuntu; faithfully hits iOS 27.2 mandatory `UIScene` assertion | **Build Qualified** |
+| **12** | **Nextcloud** (`nextcloud/ios`) | iOS · Swift/ObjC workspace + File Provider + Share | Built 392 MB `.app`, 103 MB `.ipa`, `.xcarchive` on Ubuntu; passed login, browse, preview & File Provider in `x86sim` | **iOS Linux-Qualified** |
+| **13** | **Home Assistant** (`home-assistant/iOS`) | iOS · 61-target workspace + SwiftGen | Platform fixes verified; app's `Run SwiftGen` phase invokes a macOS host binary | **App-Owned Blocker** |
+| **14** | **Wikipedia** (`wikimedia/wikipedia-ios`) | iOS · Workspace + 4 SwiftPM pkgs + CoreData + Rive | Built package stack (`14.6 MB Assets.car`, CoreData, 117 `.lproj`) on Ubuntu; passed runtime/AX/CoreData/Rive in `x86sim` | **Package Layer Qualified** |
+
+Also verified on `ubuntu-24.04`: **5/5 Production KMP/CMP Release `.ipa` + `.dSYM` builds** (`Veyra`, `Parlor`, `NativeCmpKit`, `PassVault`, `KiraBot`), `ui-test-actions` end-to-end automation suites, and **2/3/4-device `Parlor` multiplayer** over Noise XX v2 (`48226093577`).
+
+---
+
+## 10. Maintainer & Engineering Handoff Docs
+
+- [`AGENTS.md`](AGENTS.md) — Agent cold-start rules, quick-reference commands, and skills index
+- [`docs/NOSDK_COVERAGE.md`](docs/NOSDK_COVERAGE.md) & [`docs/nosdk-coverage.json`](docs/nosdk-coverage.json) — Exact SDK mode & `nosdk` coverage matrix
+- [`docs/OPERATING_RULES.md`](docs/OPERATING_RULES.md) — Free-runner policy, isolation, benchmarking, and codegen rules
+- [`docs/CURRENT_STATE_MANIFEST.md`](docs/CURRENT_STATE_MANIFEST.md) — Exact SHAs, public releases, OCI digests, and Wave A → L changelog
+- [`docs/NEXT_WAVES_ROADMAP.md`](docs/NEXT_WAVES_ROADMAP.md) — Ready-to-implement Wave M blueprint & Rejected Experiments Ledger
