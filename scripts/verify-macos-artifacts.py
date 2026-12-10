@@ -168,7 +168,8 @@ def _inspect_hfsplus_volume(vol: bytes, expected_volume_name: str | None, expect
                     folder_records.append((parent_id, name, user_info, finder_info, cnid))
             elif rec_type == 0x0002:  # kHFSPlusFileRecord (248 bytes)
                 cnid = struct.unpack_from(">I", catalog_data, data_pos + 8)[0]
-                file_mode = struct.unpack_from(">H", catalog_data, data_pos + 40)[0]
+                # HFSPlusBSDInfo starts at +32: ownerID(+32,4), groupID(+36,4), adminFlags(+40,1), ownerFlags(+41,1), fileMode(+42,2)
+                file_mode = struct.unpack_from(">H", catalog_data, data_pos + 42)[0]
                 user_info = catalog_data[data_pos + 48 : data_pos + 64]
                 finder_info = catalog_data[data_pos + 64 : data_pos + 80]
                 rsrc_logical_size = struct.unpack_from(">Q", catalog_data, data_pos + 168)[0]
@@ -245,7 +246,14 @@ def _inspect_hfsplus_volume(vol: bytes, expected_volume_name: str | None, expect
     if app_prefix and app_files_checked == 0:
         raise ValueError(f"No files found inside {app_prefix} in HFS+ catalog")
     if not saw_applications_symlink:
-        raise ValueError("Missing /Applications symlink in HFS+ volume root")
+        root_files = [
+            (n, oct(m), ui[:8].hex())
+            for pid, n, ui, _fi, _rs, m, _c in file_records
+            if pid == 2
+        ]
+        raise ValueError(
+            f"Missing /Applications symlink in HFS+ volume root (root files={root_files})"
+        )
 
     print(
         f"UDIF HFS+ OK: volume={vol_name_found!r}, app_files_checked={app_files_checked}, "
@@ -271,7 +279,8 @@ def verify_dmg(
 
     data_fork_off, data_fork_len = struct.unpack_from(">QQ", koly, 24)
     xml_off, xml_len = struct.unpack_from(">QQ", koly, 216)
-    code_sig_off, code_sig_len = struct.unpack_from(">QQ", koly, 240)
+    # reserved1a[64] occupies 232..296; fUDIFCodeSignOffset/Length occupy 296..312
+    code_sig_off, code_sig_len = struct.unpack_from(">QQ", koly, 296)
     sector_count = struct.unpack_from(">Q", koly, 492)
 
     xml_bytes = data[xml_off : xml_off + xml_len]
@@ -291,7 +300,12 @@ def verify_dmg(
             raise ValueError(
                 f"{dmg_path}: expected signed UDIF DMG, but koly code signature offset/length is zero"
             )
-        print(f"UDIF Signature OK: koly code_signature offset={code_sig_off} len={code_sig_len}")
+        sig_magic = data[code_sig_off : code_sig_off + 4]
+        if sig_magic != b"\xfa\xde\x0c\xc0":
+            raise ValueError(
+                f"{dmg_path}: expected CSMAGIC_EMBEDDED_SIGNATURE (fade0cc0) at offset {code_sig_off}, got {sig_magic.hex()}"
+            )
+        print(f"UDIF Signature OK: koly code_signature offset={code_sig_off} len={code_sig_len} magic=0xfade0cc0")
 
     print(
         f"UDIF DMG OK: {dmg_path} (Format=UDZO, data_fork={data_fork_len} B, "
@@ -427,9 +441,9 @@ def _verify_bom_matches_payload(bom_bytes: bytes, payload_paths: set[str]) -> No
             raise ValueError("Empty non-leaf BOMPaths node")
         node_idx = struct.unpack_from(">I", node, 12)[0]
 
-    # Walk all leaf nodes via forward pointer
-    id_to_path: dict[int, str] = {}
-    bom_paths: set[str] = set()
+    # Walk all leaf nodes via forward pointer (two-pass path resolution avoids ordering assumptions)
+    raw_nodes: list[tuple[int, int, str, int, int]] = []
+    node_meta: dict[int, tuple[int, str]] = {}
     seen_nodes: set[int] = set()
     cur_idx = node_idx
     while cur_idx != 0:
@@ -450,17 +464,29 @@ def _verify_bom_matches_payload(bom_bytes: bytes, payload_paths: set[str]) -> No
             f_blk = block(file_idx)
             parent_id = struct.unpack_from(">I", f_blk, 0)[0]
             name = f_blk[4:].split(b"\x00", 1)[0].decode("utf-8", errors="surrogateescape")
-            if parent_id == 0:
-                full_path = name
-            else:
-                parent_path = id_to_path.get(parent_id, ".")
-                full_path = f"{parent_path}/{name}" if parent_path else name
-            id_to_path[node_id] = full_path
-
-            if uid != 0 or gid != 0:
-                raise ValueError(f"Bom entry {full_path!r} has uid/gid={uid}/{gid} (expected 0/0)")
-            bom_paths.add(full_path)
+            node_meta[node_id] = (parent_id, name)
+            raw_nodes.append((node_id, parent_id, name, uid, gid))
         cur_idx = fwd
+
+    def resolve_bom_path(nid: int) -> str:
+        parts: list[str] = []
+        cur = nid
+        visited: set[int] = set()
+        while cur in node_meta and cur not in visited:
+            visited.add(cur)
+            pid, nm = node_meta[cur]
+            parts.append(nm)
+            if pid == 0:
+                break
+            cur = pid
+        return "/".join(reversed(parts))
+
+    bom_paths: set[str] = set()
+    for node_id, _parent_id, _name, uid, gid in raw_nodes:
+        full_path = resolve_bom_path(node_id)
+        if uid != 0 or gid != 0:
+            raise ValueError(f"Bom entry {full_path!r} has uid/gid={uid}/{gid} (expected 0/0)")
+        bom_paths.add(full_path)
 
     if bom_paths != payload_paths:
         only_bom = sorted(bom_paths - payload_paths)[:5]
