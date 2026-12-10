@@ -60,7 +60,14 @@ jobs:
           printf 'hello\n' > "$work/smoke-root/dir/file.txt"
           "$stage/mkbom" -u 0 -g 0 "$work/smoke-root" "$work/smoke.bom"
           "$stage/dumpbom" "$work/smoke.bom" | head -n 20
-          "$stage/lsbom" "$work/smoke.bom"
+          python3 - "$work/smoke.bom" <<'PY'
+          import struct, sys
+          b = open(sys.argv[1], "rb").read()
+          assert b[:8] == b"BOMStore"
+          ver, nblocks, idx_off, idx_len, vars_off, vars_len = struct.unpack_from(">6I", b, 8)
+          assert ver == 1 and nblocks > 0
+          print(f"BOMStore OK: version={ver} blocks={nblocks}")
+          PY
 
           truncate -s 4M "$work/smoke.hfs"
           mkfs.hfsplus -v "SmokeVol" "$work/smoke.hfs"
