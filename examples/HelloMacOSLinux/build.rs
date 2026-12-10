@@ -21,4 +21,5 @@ fn main() {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     println!("cargo:rustc-link-lib=bsm");
+    println!("cargo:rustc-link-lib=objc");
 }

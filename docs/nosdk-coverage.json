@@ -68,6 +68,9 @@
     "usr/include/stdbool.h",
     "usr/include/stddef.h",
     "usr/include/stdint.h",
+    "usr/include/stdio.h",
+    "usr/include/stdlib.h",
+    "usr/include/string.h",
     "usr/include/uuid/uuid.h"
   ],
   "nosdk_supplement_tbd": [

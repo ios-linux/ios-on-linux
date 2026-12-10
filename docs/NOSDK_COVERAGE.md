@@ -15,7 +15,7 @@ Machine-readable manifest: [`docs/nosdk-coverage.json`](nosdk-coverage.json)
 ## 2. Exact `nosdk` Coverage Surface
 
 ### Included in `nosdk` (`sysroot/nosdk-darwin/` + `x86sim` `nosdk/headers`)
-- **Clean-room C99/POSIX headers (`sysroot/nosdk-darwin/usr/include/`):** `stdint.h`, `stddef.h`, `stdbool.h`, `stdarg.h`, `limits.h`, `pthread.h`, `fcntl.h`, `dlfcn.h`, `mach-o/dyld.h`, `uuid/uuid.h`, `Block.h`.
+- **Clean-room C99/POSIX headers (`sysroot/nosdk-darwin/usr/include/`):** `stdint.h`, `stddef.h`, `stdbool.h`, `stdarg.h`, `limits.h`, `stdio.h`, `stdlib.h`, `string.h`, `pthread.h`, `fcntl.h`, `dlfcn.h`, `mach-o/dyld.h`, `uuid/uuid.h`, `Block.h`.
 - **Clean-room Darwin TBD v4 link stubs (`sysroot/nosdk-darwin/usr/lib/`):** `libSystem.tbd`, `libobjc.tbd`.
 - **Bundled `x86sim` `nosdk/headers`:** `Availability.h`, `TargetConditionals.h`, `stdio.h`, `stdlib.h`, `string.h`, `inttypes.h`, `math.h`, `errno.h`, `ctype.h`, `time.h`, `unistd.h`, `assert.h`, `sys/{cdefs,param,types}.h`, `dispatch/dispatch.h`, `os/log.h`, minimal `CoreFoundation.h`, partial `Foundation/*.h`, `CoreGraphics.h`, `CoreMedia.h`, `UIKit.h`, `SafariServices.h` (+ `.tbd`), `UserNotifications.h`.
 
