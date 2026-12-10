@@ -17,7 +17,7 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
 ## 2. Step-by-Step Workflow
 
 1. **Install public Linux cross-toolchain (`actions/setup-toolchain@main`):**
-   - Set `install_rcodesign: 'true'` and `install_packaging_tools: 'true'` (provisions `clang-18`, `lld-18`, `llvm-lipo`, `llvm-ar`, `rcodesign`, `xorriso`; set `install_xtool: 'true'` if compiling Swift).
+   - Set `install_rcodesign: 'true'` and `install_packaging_tools: 'true'` (provisions `clang-18`, `lld-18`, `llvm-lipo`, `llvm-ar`, `rcodesign`, `hfsprogs`, and `macos-pkg-tools-v1` (`hfsplus`, `dmg`, `mkbom`, `dumpbom`); set `install_xtool: 'true'` if compiling Swift).
 2. **Provision `MacOSX.sdk` & export cross-compilation env (`actions/setup-apple-sdk@main`):**
    - Pass `platform: macos`, `sdk_mode: apple-clt` (with `accept_apple_clt_license: 'true'`) or `sdk_mode: xcode-archive` (with `xcode_sdk_url: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}`), and `macos_deployment_target: '15.0'`.
    - This automatically exports `SDKROOT`, `MACOSX_SDKROOT`, `CC_*`, `CXX_*`, `AR_*`, `CFLAGS_*`, `CXXFLAGS_*`, `OBJCFLAGS_*`, `BINDGEN_EXTRA_CLANG_ARGS_*`, `CARGO_TARGET_*_LINKER`, `CARGO_TARGET_*_RUSTFLAGS`, `CMAKE_TOOLCHAIN_MACOS_*`, `SWIFT_MACOS_*_FLAGS`, and isolated `PKG_CONFIG_*` into `$GITHUB_ENV` (full table in [`references/darwin-flags-reference.md`](references/darwin-flags-reference.md)).
@@ -26,10 +26,13 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
    - **CMake:** `cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_MACOS_ARM64"` (or `CMAKE_TOOLCHAIN_MACOS_X86_64`).
    - **Raw Clang / Obj-C:** `clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64`.
    - **Swift (`xcode-archive` mode):** `xtool dev build --triple arm64-apple-macosx` or `swiftc $SWIFT_MACOS_ARM64_FLAGS ...`.
-4. **Assemble Universal `.app`, Sign (`rcodesign`), and Package `.dmg` & `.pkg` (`actions/package-macos@main`):**
-   - Pass `arm64_binary` and/or `x86_64_binary` (or an existing `app_bundle`), `sign_mode: adhoc` (or `p12` with `p12_base64` / `p12_password`), `make_dmg: 'true'`, `make_pkg: 'true'`.
-   - The action runs `llvm-lipo`, assembles `Contents/{MacOS,Resources,Info.plist,PkgInfo}`, signs with `rcodesign`, creates hybrid HFS+/ISO `.dmg` and flat `xar!` `.pkg`, and verifies every Mach-O slice & code signature.
-5. **Scrub temporary Apple SDK & `.p12` staging in `if: always()`.**
+4. **Assemble Universal `.app`, Sign (`rcodesign`), and Package Genuine UDIF `.dmg` & `.pkg` (`actions/package-macos@main`):**
+   - Pass `arm64_binary` and/or `x86_64_binary` (or an existing `app_bundle`), optional `volume_name` (defaults to `app_name[:27]`, supporting `app_name > 32` chars), `sign_mode: adhoc` or `p12` (signs BOTH `.app` and UDIF `.dmg` with `p12_base64`/`p12_password`), `make_dmg: 'true'` (genuine HFS+ UDIF `UDZO` with `koly` trailer and ZERO `com.apple.FinderInfo` / resource-fork detritus), `make_pkg: 'true'`, `pkg_kind: product` (or `component`), optional `scripts_dir` (`preinstall`/`postinstall`), `distribution_xml`, and `installer_p12_base64`/`installer_p12_password` for Developer ID Installer signing.
+   - Automatically verifies Mach-O slices, UDIF `koly` + HFS+ zero-`FinderInfo` detritus, and `xar!` + `BOMStore` + `Payload` + `Scripts` contracts via `scripts/verify-macos-artifacts.py`.
+5. **Notarize & Staple on Linux (`actions/notarize-macos@main`):**
+   - Pass `path` (`.app`, UDIF `.dmg`, or `.pkg`), `api_key_p8_base64`, `api_key_id`, `api_issuer_id`, `staple: 'true'`, and `wait_timeout_minutes: '30'`.
+   - Submits via `rcodesign notary-submit --wait --staple`, prints `rcodesign notary-log` automatically on rejection, and scrubs all temporary key material in `if: always()`.
+6. **Scrub temporary Apple SDK & signing staging in `if: always()`.**
 
 ## 3. Fast Error Recovery
 - **`bits/libc-header-start.h` not found:** Clang fell back to Ubuntu host `/usr/include`. Ensure both `-isysroot "$MACOSX_SDKROOT"` and `--sysroot="$MACOSX_SDKROOT"` are set (automatic via `actions/setup-apple-sdk@main`).

@@ -75,6 +75,7 @@ def validate_no_private_ghcr_defaults(root: Path) -> list[str]:
         root / "actions" / "setup-toolchain" / "action.yml",
         root / "actions" / "setup-apple-sdk" / "action.yml",
         root / "actions" / "package-macos" / "action.yml",
+        root / "actions" / "notarize-macos" / "action.yml",
         root / ".github" / "workflows" / "starter-smoke.yml",
         root / ".github" / "workflows" / "build-ios-linux.yml",
         root / ".github" / "workflows" / "build-macos-linux.yml",

@@ -4,9 +4,9 @@ This repository is the **general-purpose platform and agent operating guide** fo
 
 ## 1. Fast Decision Tree for Autonomous Coding Agents
 
-1. **Consumer repo wants to build/sign/package a macOS Desktop app (`aarch64-apple-darwin` / `x86_64-apple-darwin`) on `ubuntu-24.04`:**
+1. **Consumer repo wants to build/sign/package/notarize a macOS Desktop app (`aarch64-apple-darwin` / `x86_64-apple-darwin`) on `ubuntu-24.04`:**
    - Load [`skills/macos-build-on-linux/SKILL.md`](skills/macos-build-on-linux/SKILL.md).
-   - Use `ios-linux/ios-on-linux/actions/setup-toolchain@main` + `actions/setup-apple-sdk@main` (`platform: macos`, `sdk_mode: apple-clt` with `accept_apple_clt_license: 'true'` for zero-secret full `MacOSX.sdk`, OR `sdk_mode: xcode-archive` with `secrets.XCODE_SDK_TAR_ZST_URL`) + `actions/package-macos@main`.
+   - Use `ios-linux/ios-on-linux/actions/setup-toolchain@main` (`install_packaging_tools: 'true'` for `hfsplus`/`dmg`/`mkbom`/`hfsprogs`) + `actions/setup-apple-sdk@main` (`platform: macos`, `sdk_mode: apple-clt` with `accept_apple_clt_license: 'true'` for zero-secret full `MacOSX.sdk`, OR `sdk_mode: xcode-archive` with `secrets.XCODE_SDK_TAR_ZST_URL`) + `actions/package-macos@main` (genuine UDIF `UDZO` `.dmg` with zero `FinderInfo` + component/product `.pkg` with `Bom`/`Scripts`/`Distribution` + Developer ID signing) + `actions/notarize-macos@main` (`rcodesign notary-submit --wait --staple`).
    - Never rely on `sdk_mode: nosdk` for `AppKit`, `Security`, `ServiceManagement`, `ApplicationServices`, or `libbsm` — check [`docs/nosdk-coverage.json`](docs/nosdk-coverage.json) first!
 2. **Consumer repo wants to build, sign, and/or run an iOS app on `ubuntu-24.04`:**
    - Load [`skills/ios-build-and-run-on-linux/SKILL.md`](skills/ios-build-and-run-on-linux/SKILL.md).

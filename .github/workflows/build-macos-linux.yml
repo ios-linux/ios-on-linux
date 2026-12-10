@@ -7,6 +7,10 @@ on:
         description: macOS app bundle name (without .app)
         type: string
         default: HelloMacOSLinux
+      volume_name:
+        description: Optional DMG volume label (defaults to app_name[:27])
+        type: string
+        default: ''
       bundle_id:
         description: macOS CFBundleIdentifier
         type: string
@@ -73,15 +77,37 @@ on:
         type: boolean
         default: true
       make_pkg:
-        description: Package a flat .pkg installer
+        description: Package a macOS Installer .pkg (with Bom, Payload & optional Scripts)
         type: boolean
         default: true
+      pkg_kind:
+        description: Installer package kind (component or product)
+        type: choice
+        options:
+          - component
+          - product
+        default: product
+      install_location:
+        description: PackageInfo install-location attribute
+        type: string
+        default: '/'
+      scripts_dir:
+        description: Optional directory containing preinstall/postinstall scripts
+        type: string
+        default: ''
+      distribution_xml:
+        description: Optional custom Distribution XML path when pkg_kind=product
+        type: string
+        default: ''
 
   workflow_call:
     inputs:
       app_name:
         type: string
         required: true
+      volume_name:
+        type: string
+        default: ''
       bundle_id:
         type: string
         required: true
@@ -121,6 +147,18 @@ on:
       make_pkg:
         type: boolean
         default: true
+      pkg_kind:
+        type: string
+        default: product
+      install_location:
+        type: string
+        default: '/'
+      scripts_dir:
+        type: string
+        default: ''
+      distribution_xml:
+        type: string
+        default: ''
     secrets:
       XCODE_SDK_TAR_ZST_URL:
         description: Optional owner Xcode SDK archive URL (for xcode-archive mode)
@@ -130,6 +168,12 @@ on:
         required: false
       APPLE_P12_PASSWORD:
         description: Optional password for APPLE_P12_BASE64
+        required: false
+      APPLE_INSTALLER_P12_BASE64:
+        description: Optional base64-encoded Developer ID Installer .p12 (for signing .pkg)
+        required: false
+      APPLE_INSTALLER_P12_PASSWORD:
+        description: Optional password for APPLE_INSTALLER_P12_BASE64
         required: false
 
 permissions:
@@ -233,11 +277,12 @@ jobs:
 
           printf 'arm64_bin=%s\nx86_64_bin=%s\n' "$arm64_bin" "$x64_bin" >> "$GITHUB_OUTPUT"
 
-      - name: Assemble, sign & package .app / .dmg / .pkg
+      - name: Assemble, sign & package .app / UDIF .dmg / .pkg
         id: package
         uses: ./.ios-on-linux/actions/package-macos
         with:
           app_name: ${{ inputs.app_name }}
+          volume_name: ${{ inputs.volume_name }}
           bundle_id: ${{ inputs.bundle_id }}
           version: ${{ inputs.version }}
           min_macos: ${{ inputs.macos_deployment_target }}
@@ -249,6 +294,12 @@ jobs:
           p12_password: ${{ secrets.APPLE_P12_PASSWORD }}
           make_dmg: ${{ inputs.make_dmg }}
           make_pkg: ${{ inputs.make_pkg }}
+          pkg_kind: ${{ inputs.pkg_kind }}
+          install_location: ${{ inputs.install_location }}
+          scripts_dir: ${{ inputs.scripts_dir }}
+          distribution_xml: ${{ inputs.distribution_xml }}
+          installer_p12_base64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 }}
+          installer_p12_password: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
 
       - name: Clean temporary SDK staging
         if: always()

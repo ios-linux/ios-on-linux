@@ -15,9 +15,17 @@ inputs:
     required: false
     default: 'true'
   install_packaging_tools:
-    description: Install xorriso for Linux-hosted macOS .dmg packaging
+    description: Install hfsprogs (mkfs.hfsplus) and pinned public macos-pkg-tools-v1 (hfsplus, dmg, mkbom, dumpbom) for UDIF .dmg and Installer .pkg packaging
     required: false
     default: 'false'
+  pkg_tools_release_url:
+    description: Base URL for public macOS packaging tools release (macos-pkg-tools-x86_64.tar.gz + SHA256SUMS)
+    required: false
+    default: https://github.com/ios-linux/ios-on-linux/releases/download/macos-pkg-tools-v1
+  pkg_tools_sha256:
+    description: Expected SHA-256 digest of macos-pkg-tools-x86_64.tar.gz
+    required: false
+    default: 0e9379c7fc46929180a2c15f7f2cf37eca8b5b2176b730f44107cb7b362ad0aa
   xtool_release_url:
     description: Base URL for public xtool release assets (xtool-x86_64.AppImage + SHA256SUMS)
     required: false
@@ -59,6 +67,8 @@ runs:
         INSTALL_X86SIM: ${{ inputs.install_x86sim }}
         INSTALL_RCODESIGN: ${{ inputs.install_rcodesign }}
         INSTALL_PACKAGING_TOOLS: ${{ inputs.install_packaging_tools }}
+        PKG_TOOLS_RELEASE_URL: ${{ inputs.pkg_tools_release_url }}
+        PKG_TOOLS_SHA256: ${{ inputs.pkg_tools_sha256 }}
         XTOOL_RELEASE_URL: ${{ inputs.xtool_release_url }}
         XTOOL_SHA256: ${{ inputs.xtool_sha256 }}
         X86SIM_RELEASE_URL: ${{ inputs.x86sim_release_url }}
@@ -68,7 +78,7 @@ runs:
         set -euo pipefail
         pkgs=(clang-18 lld-18 lld llvm-18 squashfs-tools zstd zip unzip python3-yaml)
         if [[ "$INSTALL_PACKAGING_TOOLS" == "true" ]]; then
-          pkgs+=(xorriso)
+          pkgs+=(hfsprogs)
         fi
         sudo apt-get -o Acquire::Retries=3 update -qq
         sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends "${pkgs[@]}"
@@ -167,6 +177,23 @@ runs:
           rm -f "$rc_tgz"
           echo "IOS_ON_LINUX_RCODESIGN=$bin/rcodesign" >> "$GITHUB_ENV"
           "$bin/rcodesign" --version
+        fi
+
+        if [[ "$INSTALL_PACKAGING_TOOLS" == "true" ]]; then
+          pt_dir="$tools/pkg-tools"
+          mkdir -p "$pt_dir"
+          curl -fsSL --retry 3 -o "$pt_dir/macos-pkg-tools-x86_64.tar.gz" "$PKG_TOOLS_RELEASE_URL/macos-pkg-tools-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$pt_dir/SHA256SUMS" "$PKG_TOOLS_RELEASE_URL/SHA256SUMS"
+          (
+            cd "$pt_dir"
+            sha256sum --check SHA256SUMS
+            if [[ -n "$PKG_TOOLS_SHA256" ]]; then
+              printf '%s  macos-pkg-tools-x86_64.tar.gz\n' "$PKG_TOOLS_SHA256" | sha256sum -c -
+            fi
+          )
+          tar -xzf "$pt_dir/macos-pkg-tools-x86_64.tar.gz" --strip-components=1 -C "$bin"
+          chmod 755 "$bin/hfsplus" "$bin/dmg" "$bin/mkbom" "$bin/dumpbom"
+          rm -rf "$pt_dir"
         fi
 
         echo "$bin" >> "$GITHUB_PATH"

@@ -165,7 +165,7 @@ jobs:
             examples/HelloMacOSLinux/target/aarch64-apple-darwin/release/hello-macos-linux \
             examples/HelloMacOSLinux/target/x86_64-apple-darwin/release/hello-macos-linux
 
-      - name: Assemble Universal .app, sign with rcodesign & package .dmg + .pkg
+      - name: Assemble Universal .app, sign with rcodesign & package UDIF .dmg + product .pkg
         uses: ./actions/package-macos
         with:
           app_name: HelloMacOSLinux
@@ -177,7 +177,94 @@ jobs:
           sign_mode: adhoc
           make_dmg: 'true'
           make_pkg: 'true'
+          pkg_kind: product
+
+      - name: Verify long app_name (>32 chars), signed UDIF .dmg, signed product .pkg (Bom + Scripts) & notarize-macos key encoding (#4-#8)
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/release-contracts.XXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+
+          # 1. Generate ephemeral self-signed test .p12 certs (Application + Installer) via openssl
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$work/app.key" -out "$work/app.crt" -days 1 \
+            -subj "/CN=Developer ID Application: Smoke Test (TEST000001)" >/dev/null 2>&1
+          openssl pkcs12 -export -out "$work/app.p12" \
+            -inkey "$work/app.key" -in "$work/app.crt" -passout pass:testpass
+
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$work/inst.key" -out "$work/inst.crt" -days 1 \
+            -subj "/CN=Developer ID Installer: Smoke Test (TEST000001)" >/dev/null 2>&1
+          openssl pkcs12 -export -out "$work/inst.p12" \
+            -inkey "$work/inst.key" -in "$work/inst.crt" -passout pass:instpass
+
+          # 2. Sample executable preinstall & postinstall scripts
+          mkdir -p "$work/scripts"
+          printf '#!/bin/sh\nexit 0\n' > "$work/scripts/preinstall"
+          printf '#!/bin/sh\nexit 0\n' > "$work/scripts/postinstall"
+          chmod 755 "$work/scripts/preinstall" "$work/scripts/postinstall"
+
+          # 3. Package 41-char app_name (>32 chars) -> signed UDIF DMG (zero FinderInfo) + signed product PKG (Bom + Scripts + Distribution)
+          long_name="HelloMacOSLinux 0.2.15 Long Name Test App"
+          APPLE_P12_PASSWORD=testpass APPLE_INSTALLER_P12_PASSWORD=instpass \
+            python3 scripts/package-macos-bundle.py \
+              --app-name "$long_name" \
+              --bundle-id org.ioslinux.hello-macos-long \
+              --version 0.2.15 \
+              --min-macos 15.0 \
+              --arm64-bin examples/HelloMacOSLinux/target/aarch64-apple-darwin/release/hello-macos-linux \
+              --x86-64-bin examples/HelloMacOSLinux/target/x86_64-apple-darwin/release/hello-macos-linux \
+              --out-dir "$work/out" \
+              --sign-mode p12 \
+              --p12-path "$work/app.p12" \
+              --make-dmg \
+              --make-pkg \
+              --pkg-kind product \
+              --install-location / \
+              --scripts-dir "$work/scripts" \
+              --installer-p12-path "$work/inst.p12"
+
+          python3 scripts/verify-macos-artifacts.py verify-dmg \
+            "$work/out/${long_name}.dmg" \
+            --app-name "$long_name" \
+            --volume-name "HelloMacOSLinux 0.2.15 Long" \
+            --expect-signed
+
+          python3 scripts/verify-macos-artifacts.py verify-pkg \
+            "$work/out/${long_name}.pkg" \
+            --expect-kind product \
+            --expect-install-location / \
+            --expect-scripts preinstall,postinstall \
+            --expect-signed
+
+          # 4. Verify actions/notarize-macos API key encoding & schema contract with ephemeral EC P-256 .p8
+          openssl ecparam -name prime256v1 -genkey -noout -out "$work/ec.key" >/dev/null 2>&1
+          openssl pkcs8 -topk8 -nocrypt -in "$work/ec.key" -out "$work/AuthKey.p8"
+          chmod 600 "$work/AuthKey.p8"
+          rcodesign encode-app-store-connect-api-key \
+            --output-path "$work/api-key.json" \
+            "00000000-0000-0000-0000-000000000001" \
+            "TESTKEYID1" \
+            "$work/AuthKey.p8" >/dev/null
+          chmod 600 "$work/api-key.json"
+          python3 - "$work/api-key.json" <<'PY'
+          import json, os, stat, sys, yaml
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          assert (os.stat(p).st_mode & 0o777) == 0o600
+          d = json.loads(p.read_text())
+          assert d.get("issuer_id") == "00000000-0000-0000-0000-000000000001"
+          assert d.get("key_id") == "TESTKEYID1"
+          assert "private_key" in d
+          act = yaml.safe_load(Path("actions/notarize-macos/action.yml").read_text())
+          for inp in ("path", "api_key_p8_base64", "api_key_id", "api_issuer_id", "staple", "wait_timeout_minutes"):
+              assert inp in act["inputs"], f"missing input {inp}"
+          for outp in ("submission_id", "status", "stapled"):
+              assert outp in act["outputs"], f"missing output {outp}"
+          print("notarize-macos API key encoding & action schema OK")
+          PY
 
       - name: Scrub temporary Apple CLT SDK staging
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/ios-on-linux-sdks"
+        run: rm -rf -- "$RUNNER_TEMP/ios-on-linux-sdks" "$RUNNER_TEMP"/release-contracts.*

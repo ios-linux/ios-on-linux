@@ -18,7 +18,8 @@ All Linux toolchain binaries are published as **public GitHub Release assets wit
 |---|---|---|---|---|
 | **`xtool`** *(iOS/macOS cross-builder & SDK installer)* | [`xtool-280c93a8c`](https://github.com/ios-linux/ios-on-linux/releases/tag/xtool-280c93a8c) | [`xtool-x86_64.AppImage`](https://github.com/ios-linux/ios-on-linux/releases/download/xtool-280c93a8c/xtool-x86_64.AppImage) + [`SHA256SUMS`](https://github.com/ios-linux/ios-on-linux/releases/download/xtool-280c93a8c/SHA256SUMS) | `1284b002e34b00788b5929f49d836d69dc8c92c39ff02deb9bc387f78a15c7c2` | `ios-linux/xtool@280c93a8c2` |
 | **`x86sim`** *(ARM64 iOS Simulator on Linux, Wave L Golden)* | [`v0.11.0-wave-l`](https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l) | [`x86sim-0.11.0-276-g93913fca-x86_64.AppImage`](https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l/x86sim-0.11.0-276-g93913fca-x86_64.AppImage) + [`SHA256SUMS`](https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l/SHA256SUMS) | `e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e` | `ios-linux/x86sim@93913fcabd` *(kCodegen `0x5f`)* |
-| **`rcodesign`** *(Mach-O / `.app` / `.ipa` signer)* | `apple-codesign/0.29.0` | `apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz` | `dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002` | `0.29.0` |
+| **`rcodesign`** *(Mach-O / `.app` / `.dmg` / `.pkg` signer & notarizer)* | `apple-codesign/0.29.0` | `apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz` | `dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002` | `0.29.0` |
+| **`macos-pkg-tools`** *(HFS+ UDIF `UDZO` & `Bom`: `hfsplus`, `dmg`, `mkbom`, `dumpbom`)* | [`macos-pkg-tools-v1`](https://github.com/ios-linux/ios-on-linux/releases/tag/macos-pkg-tools-v1) | [`macos-pkg-tools-x86_64.tar.gz`](https://github.com/ios-linux/ios-on-linux/releases/download/macos-pkg-tools-v1/macos-pkg-tools-x86_64.tar.gz) + [`SHA256SUMS`](https://github.com/ios-linux/ios-on-linux/releases/download/macos-pkg-tools-v1/SHA256SUMS) | `0e9379c7fc46929180a2c15f7f2cf37eca8b5b2176b730f44107cb7b362ad0aa` | `libdmg-hfsplus@3e5fd3fb` + `bomutils@c247002e` |
 
 *(Org-internal OCI digest for `ios-linux/ios-linux-qualification`: `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` — bit-identical to `v0.11.0-wave-l`.)*
 
@@ -40,9 +41,10 @@ All Linux toolchain binaries are published as **public GitHub Release assets wit
 
 | Component | Path | Purpose |
 |---|---|---|
-| **Composite Action: Toolchain** | [`actions/setup-toolchain`](actions/setup-toolchain/action.yml) | Installs public `xtool`, `x86sim`, `rcodesign`, `clang-18`, `lld-18`, `llvm-lipo`, `xorriso` with SHA-256 verification. |
+| **Composite Action: Toolchain** | [`actions/setup-toolchain`](actions/setup-toolchain/action.yml) | Installs public `xtool`, `x86sim`, `rcodesign`, `clang-18`, `lld-18`, `llvm-lipo`, `hfsprogs`, and `macos-pkg-tools-v1` (`hfsplus`, `dmg`, `mkbom`) with SHA-256 verification. |
 | **Composite Action: Apple SDK** | [`actions/setup-apple-sdk`](actions/setup-apple-sdk/action.yml) | Provisions `xcode-archive`, `apple-clt`, or `nosdk` and exports all Clang, Cargo, Swift, CMake, and `pkg-config` cross variables to `$GITHUB_ENV`. |
-| **Composite Action: macOS Packager** | [`actions/package-macos`](actions/package-macos/action.yml) | Builds universal Mach-O (`llvm-lipo`), assembles `.app`, signs via `rcodesign`, creates `.dmg` & `.pkg`, and verifies Mach-O headers. |
+| **Composite Action: macOS Packager** | [`actions/package-macos`](actions/package-macos/action.yml) | Builds universal Mach-O (`llvm-lipo`), assembles `.app`, signs via `rcodesign`, creates genuine UDIF `UDZO` `.dmg` (zero `FinderInfo`) and component/product `.pkg` (`Bom`, `Scripts`, `Distribution`, Developer ID Installer signing), and verifies all binary contracts. |
+| **Composite Action: macOS Notarizer** | [`actions/notarize-macos`](actions/notarize-macos/action.yml) | Submits signed `.app` (auto-zipped), UDIF `.dmg`, or `.pkg` to Apple Notary Service via `rcodesign notary-submit --wait --staple` with an App Store Connect API key, prints `notary-log` on rejection, and scrubs keys `if: always()`. |
 | **Reusable Workflow: iOS Build** | [`.github/workflows/build-ios-linux.yml`](.github/workflows/build-ios-linux.yml) | Cross-builds & signs iOS Simulator or Device `.app` on `ubuntu-24.04`. |
 | **Reusable Workflow: macOS Build** | [`.github/workflows/build-macos-linux.yml`](.github/workflows/build-macos-linux.yml) | Cross-builds, signs, and packages macOS `.app` + `.dmg` + `.pkg` (`aarch64`, `x86_64`, or `universal`) on `ubuntu-24.04`. |
 | **Reusable Workflow: iOS Run** | [`.github/workflows/run-ios-x86sim.yml`](.github/workflows/run-ios-x86sim.yml) | Boots iOS Simulator in `x86sim`, installs/launches `.app`, captures stdout/stderr/`os_log`/crash reports/screenshots. |
@@ -240,18 +242,37 @@ jobs:
           # Raw Clang / Obj-C alternative:
           # clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64
 
-      - name: Assemble Universal .app, sign with rcodesign, package .dmg & .pkg
+      - name: Assemble Universal .app, sign with rcodesign, package UDIF .dmg & product .pkg
+        id: pkg
         uses: ios-linux/ios-on-linux/actions/package-macos@main
         with:
           app_name: MyDesktopApp
+          volume_name: MyDesktopApp     # optional; defaults to app_name[:27]
           bundle_id: com.example.MyDesktopApp
           version: 1.0.0
           arm64_binary: target/aarch64-apple-darwin/release/my-app
           x86_64_binary: target/x86_64-apple-darwin/release/my-app
           out_dir: dist/macos
-          sign_mode: adhoc              # or 'p12' with p12_base64 / p12_password
+          sign_mode: p12                # 'adhoc' or 'p12' (signs both .app and UDIF .dmg)
+          p12_base64: ${{ secrets.APPLE_P12_BASE64 }}
+          p12_password: ${{ secrets.APPLE_P12_PASSWORD }}
           make_dmg: 'true'
           make_pkg: 'true'
+          pkg_kind: product             # 'component' or 'product' (with Distribution + Bom + Scripts)
+          install_location: '/'
+          scripts_dir: packaging/scripts
+          installer_p12_base64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 }}
+          installer_p12_password: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
+
+      - name: Notarize & staple UDIF .dmg on Linux (zero macOS runners!)
+        uses: ios-linux/ios-on-linux/actions/notarize-macos@main
+        with:
+          path: ${{ steps.pkg.outputs.dmg_path }}   # supports .app, UDIF .dmg, or .pkg
+          api_key_p8_base64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          api_key_id: ${{ secrets.ASC_API_KEY_ID }}
+          api_issuer_id: ${{ secrets.ASC_API_ISSUER_ID }}
+          staple: 'true'
+          wait_timeout_minutes: '30'
 ```
 
 ### Standardized Variables Exported by `actions/setup-apple-sdk`
@@ -284,10 +305,11 @@ jobs:
      ```
 3. **iOS Simulator Runtime Support (`run-ios-x86sim.yml`):**
    - Wire your authorized `XcodeSystemResources.pkg` URL as `XCODE_SYSTEM_RESOURCES_PKG_URL`.
-4. **Signing Secrets (Developer ID / Apple Distribution via `rcodesign`):**
-   - `APPLE_P12_BASE64`: `base64 -w0 DeveloperID.p12`
-   - `APPLE_P12_PASSWORD`: `.p12` export passphrase
-   - Always scrub temporary `.p12` and SDK staging directories in `if: always()`.
+4. **Signing & Notarization Secrets (Developer ID via `rcodesign`):**
+   - `APPLE_P12_BASE64` / `APPLE_P12_PASSWORD`: Developer ID Application `.p12` (signs `.app` and UDIF `.dmg`).
+   - `APPLE_INSTALLER_P12_BASE64` / `APPLE_INSTALLER_P12_PASSWORD`: Developer ID Installer `.p12` (signs flat component and product `.pkg`).
+   - `ASC_API_KEY_P8_BASE64`, `ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`: App Store Connect API key for `actions/notarize-macos@main`.
+   - Always scrub temporary `.p12`, `.p8`, `.json`, and SDK staging directories in `if: always()`.
 
 ---
 
