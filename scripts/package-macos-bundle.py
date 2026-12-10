@@ -105,7 +105,7 @@ def sign_bundle(
         sys.exit("package-macos-bundle: rcodesign not found on PATH (run actions/setup-toolchain)")
 
     cmd = [rcodesign, "sign"]
-    env = os.environ.copy()
+    env = {k: v for k, v in os.environ.items() if k != "RCODESIGN_BIN"}
     if sign_mode == "p12":
         if not p12_path or not p12_path.is_file():
             sys.exit("package-macos-bundle: --sign-mode p12 requires --p12-path")

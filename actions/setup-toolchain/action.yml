@@ -165,7 +165,7 @@ runs:
           tar -xzf "$rc_tgz" --strip-components=1 -C "$bin" --wildcards '*/rcodesign'
           chmod 755 "$bin/rcodesign"
           rm -f "$rc_tgz"
-          echo "RCODESIGN_BIN=$bin/rcodesign" >> "$GITHUB_ENV"
+          echo "IOS_ON_LINUX_RCODESIGN=$bin/rcodesign" >> "$GITHUB_ENV"
           "$bin/rcodesign" --version
         fi
 
