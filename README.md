@@ -300,6 +300,7 @@ jobs:
   - SwiftPM 6.4's default Swift Build engine needs Xcode's `MacOSX.platform` specs, which the CLT does not ship. SwiftPM marks the `native` build system as deprecated.
   - SwiftPM compiles `Package.swift` for the Linux host. The Linux `swiftc` would otherwise use the `MacOSX.sdk` that the action exports as `SDKROOT` for clang.
 - **Macros:** the Linux toolchain's host plugins run. `@Observable` and the stdlib macros work. Foundation's `#Predicate`/`#Expression` don't: they expand to `FoundationEssentials`, which Apple's SDK does not export under that name. SwiftUI `#Preview` has no Linux plugin.
+- **SwiftPM rpath:** as on a Mac, SwiftPM adds an `LC_RPATH` to its toolchain's back-deployment directory. It has no effect at runtime: every dylib loads by absolute `/usr/lib/swift`/`/System` path, and nothing loads through `@rpath`. To drop it before signing, run `llvm-install-name-tool-18 -delete_rpath <path> BIN`.
 - **x86_64 note:** the linker may warn about the CLT's `CompatibilityPacks` archive for x86_64. It is harmless.
 - **Acceptance CI:** [`swift-macos-linux.yml`](.github/workflows/swift-macos-linux.yml) runs these steps on `ubuntu-24.04`:
   - compiles the single-file AppKit + Foundation [`examples/HelloSwiftMacOS`](examples/HelloSwiftMacOS) (`NSAlert` + `NSTask`) for `arm64-apple-macos13.0` and `x86_64-apple-macos13.0`, then runs `llvm-lipo`;

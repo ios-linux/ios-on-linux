@@ -4,7 +4,7 @@
 For every slice of a (universal) Mach-O: the architecture set matches --arch, the file is MH_EXECUTE,
 LC_BUILD_VERSION is macOS with the expected minos and an SDK version at least that high, every loaded
 dylib lives in the OS (/usr/lib or /System/Library), the Swift runtime comes from /usr/lib/swift,
-rpaths stay in /usr/lib/swift. With --signed, every slice carries a code signature whose SHA-256
+and nothing loads through @rpath (other rpaths are reported). With --signed, every slice carries a code signature whose SHA-256
 CodeDirectory matches the slice's code pages; --hardened-runtime also requires the runtime flag.
 (rcodesign's own `verify` is documented as unreliable, and it rejects ad hoc signatures.)
 """
@@ -115,7 +115,9 @@ def check_slice(data: bytes, offset: int, minos: str, signed: bool,
         elif cmd == LC_RPATH:
             rpath = cstring(data, pos + struct.unpack_from("<I", data, pos + 8)[0], pos + size)
             if not rpath.startswith("/usr/lib/swift"):
-                errors.append(f"{arch}: LC_RPATH {rpath} outside /usr/lib/swift")
+                # Harmless when nothing loads via @rpath (every dylib must be an absolute system path,
+                # checked below); SwiftPM adds its toolchain's back-deployment dir, as it does on a Mac.
+                print(f"warning: {arch}: LC_RPATH {rpath} (unused: no @rpath dylib loads)", file=sys.stderr)
         elif cmd == LC_BUILD_VERSION:
             build = struct.unpack_from("<III", data, pos + 8)
         elif cmd == LC_CODE_SIGNATURE:
