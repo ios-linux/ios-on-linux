@@ -91,15 +91,13 @@ jobs:
 
       - name: SwiftPM (swift build --swift-sdk) with @Observable and a static library product
         run: |
-          # SwiftPM compiles Package.swift for the Linux host, and the Linux swiftc honours SDKROOT, which
-          # setup-apple-sdk exports for clang; unset it (the target SDK comes from the Swift SDK bundle).
-          unset SDKROOT
+          # $SWIFT_BUILD_MACOS = swift build --build-system native --swift-sdks-path ... --swift-sdk <triple>,
+          # with SDKROOT unset for the Linux-host manifest build (see scripts/setup-macos-swift.py).
+          cat "$SWIFT_BUILD_MACOS"
           for triple in arm64-apple-macosx x86_64-apple-macosx; do
             arch=${triple%%-*}
-            "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --package-path "$EXAMPLE" \
-              --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk "$triple" -c release
-            "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --package-path "$EXAMPLE" \
-              --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk "$triple" -c release --product CounterModel
+            "$SWIFT_BUILD_MACOS" "$triple" --package-path "$EXAMPLE" -c release
+            "$SWIFT_BUILD_MACOS" "$triple" --package-path "$EXAMPLE" -c release --product CounterModel
             build="$EXAMPLE/.build/$triple/release"
             python3 scripts/check-swift-macos-binary.py "$build/HelloSwiftMacOS" --arch "$arch" --minos 14.0
             members=$(llvm-ar-18 t "$build/libCounterModel.a")

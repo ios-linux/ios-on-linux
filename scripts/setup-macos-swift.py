@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -174,6 +175,26 @@ def write_bundle(out: str, sdk: str, resource: str, toolchain: str, ld64: str, l
     return bundle
 
 
+def write_build_wrapper(out: str, toolchain: str) -> str:
+    """`swift-build-macos <triple> [swift build args]`: SwiftPM against the bundle, with the two Linux-host fixes."""
+    path = os.path.join(out, "swift-build-macos")
+    with open(path, "w") as fp:
+        fp.write(f"""#!/usr/bin/env bash
+# Usage: swift-build-macos arm64-apple-macosx|x86_64-apple-macosx [swift build arguments...]
+# - SDKROOT is unset: SwiftPM compiles Package.swift for the Linux host, and the Linux swiftc honours
+#   SDKROOT, which setup-apple-sdk exports (MacOSX.sdk) for clang.
+# - --build-system native: SwiftPM 6.4's default Swift Build engine needs Xcode's MacOSX.platform
+#   specs, which the Command Line Tools do not ship.
+set -euo pipefail
+triple=${{1:?usage: swift-build-macos <arm64-apple-macosx|x86_64-apple-macosx> [swift build args]}}
+shift
+exec env -u SDKROOT {shlex.quote(os.path.join(toolchain, "usr/bin/swift"))} build --build-system native \\
+  --swift-sdks-path {shlex.quote(out)} --swift-sdk "$triple" "$@"
+""")
+    os.chmod(path, 0o755)
+    return path
+
+
 def link_flags(sdk: str, ld64: str) -> list[str]:
     # swift-driver links Darwin through clang. --ld-path selects ld64.lld; -isysroot lets clang read
     # SDKSettings.json, so LC_BUILD_VERSION records the real SDK version instead of the deployment target.
@@ -219,6 +240,7 @@ def main() -> int:
         print(f"setup-macos-swift: warning: Swift {version} differs from the CLT's {meta['swift_version']} "
               f"({meta['swiftlang']}); SDK swiftinterface files may not build", file=sys.stderr)
     bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool, version)
+    build_wrapper = write_build_wrapper(out, toolchain)
     common = ["-sdk", sdk, "-resource-dir", resource, *link_flags(sdk, ld64)]
     env = {
         "SWIFTC": swiftc,
@@ -227,6 +249,7 @@ def main() -> int:
         "SWIFT_RESOURCE_DIR_MACOS": resource,
         "SWIFT_SDK_BUNDLE_MACOS": bundle,
         "SWIFT_SDKS_PATH_MACOS": out,
+        "SWIFT_BUILD_MACOS": build_wrapper,
         "SWIFT_MACOS_ARM64_FLAGS": " ".join(["-target", f"arm64-apple-macos{args.macos_min}", *common]),
         "SWIFT_MACOS_X86_64_FLAGS": " ".join(["-target", f"x86_64-apple-macos{args.macos_min}", *common]),
     }
