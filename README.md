@@ -294,18 +294,18 @@ jobs:
 
 `install_swift: 'true'` (with `sdk_mode: apple-clt`) builds Swift macOS programs for `arm64` and `x86_64` without an Xcode archive:
 
-- **What it fetches:** `fetch-macos-sdk.py --swift-out` takes the Swift pieces of the CLT's `CLTools_Executables.pkg`: `usr/lib/swift/macosx` (compatibility and back-deployment archives), the Swift shims/API notes, and the clang resource headers. These are about 30 MB extracted, and come under the same `accept_apple_clt_license` consent. `setup-macos-swift.py` then installs the swift.org Ubuntu toolchain with the **same compiler version** that wrote the SDK's `.swiftinterface` files (read from the SDK, e.g. Swift 6.4.2). It checks the toolchain's swift.org PGP signature against the committed [`scripts/swift-org-keys.asc`](scripts/swift-org-keys.asc), or a `swift_toolchain_sha256` pin, and downloads about 1.4 GB.
-- **Linking:** links go through Ubuntu's `ld64.lld-18` (swift.org's `lld` refuses Mach-O), against the SDK `.tbd` stubs. The result links only `/usr/lib/swift`, `/usr/lib` and `/System/Library`. Overlay dylibs are weak-linked, so `-mmacosx-version-min` / `macos_deployment_target` back-deployment works.
+- **What it fetches:** `fetch-macos-sdk.py --swift-out` takes the Swift pieces of the CLT's `CLTools_Executables.pkg`: `usr/lib/swift/macosx` (compatibility and back-deployment archives), the Swift shims/API notes, and the clang resource headers. These are about 30 MB extracted, and come under the same `accept_apple_clt_license` consent. `setup-macos-swift.py` then installs the swift.org Ubuntu toolchain with the **same compiler version** that wrote the SDK's `.swiftinterface` files (read from the SDK, e.g. Swift 6.4.2). It checks the toolchain's swift.org PGP signature against the committed [`scripts/swift-org-keys.asc`](scripts/swift-org-keys.asc), or a `swift_toolchain_sha256` pin. The signature must be good, unexpired and made by the Swift 6.x Release Signing Key (`52BB7E3D…A981F`); snapshot and expired keys in that file are refused, and `--key-fingerprint` overrides the allowlist. It and downloads about 1.4 GB.
+- **Linking:** links go through Ubuntu's `ld64.lld-18` (swift.org's `lld` refuses Mach-O), against the SDK `.tbd` stubs. The result links only `/usr/lib/swift`, `/usr/lib` and `/System/Library`. Overlay dylibs that older macOS releases may lack are weak-linked, and the CLT's `macosx/` compatibility archives are on the link line, so the load commands match an older `macos_deployment_target` (CI checks `minos 13.0`). APIs newer than the target still need `if #available`. CI does not launch the binary on an older macOS.
 - **SwiftPM:** `$SWIFT_SDKS_PATH_MACOS` holds `darwin-clt.artifactbundle` (`swift-sdk.json` + `toolset.json`, with `llvm-libtool-darwin-18` as the librarian). Build with `"$SWIFT_BUILD_MACOS" arm64-apple-macosx -c release` (or `x86_64-apple-macosx`). The wrapper runs `swift build --build-system native --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk <triple>` with `SDKROOT` unset, for two reasons:
   - SwiftPM 6.4's default Swift Build engine needs Xcode's `MacOSX.platform` specs, which the CLT does not ship. SwiftPM marks the `native` build system as deprecated.
   - SwiftPM compiles `Package.swift` for the Linux host. The Linux `swiftc` would otherwise use the `MacOSX.sdk` that the action exports as `SDKROOT` for clang.
 - **Macros:** the Linux toolchain's host plugins run. `@Observable` and the stdlib macros work. Foundation's `#Predicate`/`#Expression` don't: they expand to `FoundationEssentials`, which Apple's SDK does not export under that name. SwiftUI `#Preview` has no Linux plugin.
 - **SwiftPM rpath:** as on a Mac, SwiftPM adds an `LC_RPATH` to its toolchain's back-deployment directory. It has no effect at runtime: every dylib loads by absolute `/usr/lib/swift`/`/System` path, and nothing loads through `@rpath`. To drop it before signing, run `llvm-install-name-tool-18 -delete_rpath <path> BIN`.
-- **x86_64 note:** the linker may warn about the CLT's `CompatibilityPacks` archive for x86_64. It is harmless.
+- **x86_64 note:** `ld64.lld` warns that it ignores `libswiftCompatibilityPacks.a` for x86_64: this CLT ships it only for `arm64`/`arm64e`. That is harmless unless code needs it, which means parameter packs (variadic generics) with a deployment target below macOS 14. Such code is expected to fail to link for x86_64; set `macos_deployment_target: '14.0'` for it.
 - **Acceptance CI:** [`swift-macos-linux.yml`](.github/workflows/swift-macos-linux.yml) runs these steps on `ubuntu-24.04`:
   - compiles the single-file AppKit + Foundation [`examples/HelloSwiftMacOS`](examples/HelloSwiftMacOS) (`NSAlert` + `NSTask`) for `arm64-apple-macos13.0` and `x86_64-apple-macos13.0`, then runs `llvm-lipo`;
-  - signs it ad hoc with `rcodesign` and the hardened runtime;
-  - checks every slice with [`scripts/check-swift-macos-binary.py`](scripts/check-swift-macos-binary.py) (platform, minos/sdk, system-only dylibs, CodeDirectory page hashes and hardened-runtime flag);
+  - signs it ad hoc with `rcodesign` and the hardened runtime, under one identifier for both slices (`--binary-identifier`);
+  - checks every slice with [`scripts/check-swift-macos-binary.py`](scripts/check-swift-macos-binary.py) (platform, minos/sdk, system-only dylibs including weak/upward/lazy loads, CodeDirectory page hashes over everything before the signature, identical identifiers, and the hardened-runtime flag);
   - builds the package with `swift build --swift-sdk` (`@Observable`, static library product);
   - uploads the universal binary.
 
@@ -318,7 +318,7 @@ jobs:
 1. **Zero-secret macOS Desktop builds (`sdk_mode: apple-clt`):**
    - Set `sdk_mode: apple-clt` and `accept_apple_clt_license: true`.
    - Runs [`scripts/fetch-macos-sdk.py`](scripts/fetch-macos-sdk.py), fetching Apple's public ~70 MB `CLTools_macOSNMOS_SDK.pkg` directly from `swscan.apple.com` / `swcdn.apple.com` at CI time (verifies `xar` Payload checksum, extracts `MacOSX<ver>.sdk` into `$RUNNER_TEMP`, never committed or redistributed).
-2. **Owner Unified Slim Xcode SDK (`sdk_mode: xcode-archive`, required for Swift / iOS apps):**
+2. **Owner Unified Slim Xcode SDK (`sdk_mode: xcode-archive`, required for iOS apps and SwiftUI; macOS Swift with AppKit/Foundation also works from `apple-clt` + `install_swift`):**
    - Generate a compact archive once from your authorized `Xcode.app`:
      ```bash
      # Unified iPhoneOS + iPhoneSimulator + MacOSX + Swift resources:

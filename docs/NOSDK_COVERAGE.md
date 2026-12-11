@@ -22,7 +22,7 @@ Machine-readable manifest: [`docs/nosdk-coverage.json`](nosdk-coverage.json)
 ### NOT Included in `nosdk` (Upgrade to `apple-clt` or `xcode-archive`)
 - **macOS Desktop Frameworks:** `AppKit.framework`, `Security.framework` (including `Security/AuthSession.h`), `ApplicationServices.framework`, `ServiceManagement.framework`, `SystemConfiguration.framework`, `IOKit.framework`, `Metal.framework`, `Cocoa.framework`.
 - **System Headers & Libraries:** `bsm/libbsm.h`, `libbsm.tbd`, `CommonCrypto/CommonDigest.h`, `sys/acl.h`, `sys/xattr.h`, `sys/event.h`, `sys/vnode.h`, `sys/attr.h`, `sys/mount.h`, `membership.h`, `CoreFoundation.tbd`, `Foundation.tbd`, `Security.tbd`, `AppKit.tbd`.
-- **Swift Standard Library & Overlays:** `SwiftUI`, full `UIKit`, `Combine`, `Foundation` Swift overlays (require `xcode-archive` + `xtool sdk install --slim`).
+- **Swift Standard Library & Overlays:** `SwiftUI`, full `UIKit`, `Combine`, `Foundation` Swift overlays. For macOS, `apple-clt` + `install_swift: 'true'` provides the stdlib and the `Foundation`/`AppKit`/`Combine` overlays (SwiftUI `#Preview` has no Linux plugin). iOS needs `xcode-archive` + `xtool sdk install --slim`.
 
 ## 3. Generating Your Own Slim Xcode Archive (`xcode-archive` Mode)
 Run [`scripts/create-slim-xcode-sdk.sh`](../scripts/create-slim-xcode-sdk.sh) once on any machine with your authorized `Xcode.app`:

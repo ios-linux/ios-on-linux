@@ -82,12 +82,14 @@ jobs:
       - name: rcodesign ad hoc signature with hardened runtime
         run: |
           bin="$RUNNER_TEMP/swift-macos-out/HelloSwiftMacOS"
-          rcodesign sign --code-signature-flags runtime "$bin"
+          # One identifier for every slice: ld64 ad-hoc signs each per-arch output with its own file
+          # name (HelloSwiftMacOS-arm64), and lipo keeps that unless the signer overrides it.
+          rcodesign sign --binary-identifier HelloSwiftMacOS --code-signature-flags runtime "$bin"
           rcodesign print-signature-info "$bin"
           # rcodesign's `verify` is self-described as unreliable and rejects ad hoc signatures (no CMS);
           # the checker recomputes each slice's SHA-256 CodeDirectory page hashes and checks the flags.
           python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 \
-            --signed --hardened-runtime
+            --signed --hardened-runtime --identifier HelloSwiftMacOS
 
       - name: SwiftPM (swift build --swift-sdk) with @Observable and a static library product
         run: |
@@ -116,7 +118,7 @@ jobs:
             echo '```'
             "$SWIFTC" --version 2>&1 || true
             cat "$SWIFT_RESOURCE_DIR_MACOS/../clt-swift.json" 2>/dev/null || true
-            [ -f "$bin" ] && python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 --signed --hardened-runtime 2>&1 || true
+            [ -f "$bin" ] && python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 --signed --hardened-runtime --identifier HelloSwiftMacOS 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

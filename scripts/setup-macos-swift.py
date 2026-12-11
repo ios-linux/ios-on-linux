@@ -35,6 +35,9 @@ import urllib.request
 # Public release-signing keys from https://www.swift.org/keys/all-keys.asc, committed as the trust
 # root so verification needs no key download. Refresh the file when swift.org adds a signing key.
 KEYS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "swift-org-keys.asc")
+# Primary keys allowed to sign the toolchain release (not the snapshot "Automatic Signing" keys, not
+# expired release keys). Swift 6.x Release Signing Key; its current self-signature runs to 2028-10-11.
+RELEASE_KEYS = ("52BB7E3DE28A71BE22EC05FFEF80A866B47A981F",)
 TRIPLES = ("arm64-apple-macosx", "x86_64-apple-macosx")
 
 
@@ -69,6 +72,18 @@ def sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def crc24(data: bytes) -> int:
+    """OpenPGP armor checksum (RFC 4880 section 6.1)."""
+    crc = 0xB704CE
+    for byte in data:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1864CFB
+    return crc & 0xFFFFFF
+
+
 def dearmor(armored: str) -> bytes:
     """OpenPGP ASCII armor -> binary packets, for every block (a gpgv keyring is just key packets)."""
     packets = b""
@@ -79,19 +94,51 @@ def dearmor(armored: str) -> bytes:
         for header in lines:  # armor headers end at the first blank line
             if not header.strip():
                 break
-        body = []
+        body, checksum, ended = [], None, False
         for row in lines:
             if row.startswith("-----END PGP PUBLIC KEY BLOCK-----"):
+                ended = True
                 break
-            if not row.startswith("="):  # skip the CRC-24 checksum line
+            if row.startswith("="):  # CRC-24 checksum line
+                checksum = row[1:].strip()
+            else:
                 body.append(row.strip())
-        packets += base64.b64decode("".join(body))
+        if not ended:
+            die("swift.org keys file: unterminated PGP PUBLIC KEY BLOCK")
+        block = base64.b64decode("".join(body), validate=True)
+        if checksum is not None and base64.b64decode(checksum) != crc24(block).to_bytes(3, "big"):
+            die("swift.org keys file: armor CRC-24 mismatch")
+        packets += block
     if not packets:
         die("no OpenPGP public key block in the swift.org keys file")
     return packets
 
 
-def verify(archive: str, url: str, pinned: str, keys: str, tmp: str) -> str:
+def check_gpgv_status(status: str, allowed: set[str]) -> str:
+    """Accept only a good, unexpired signature by an allowlisted primary key; return its fingerprint.
+
+    gpgv exits 0 for a good signature by an *expired* key, and the keyring also holds snapshot and
+    long-expired release keys, so the status lines decide, not the exit code alone."""
+    lines = [line.split() for line in status.splitlines() if line.startswith("[GNUPG:] ")]
+    keywords = {fields[1] for fields in lines if len(fields) > 1}
+    rejected = keywords & {"BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG", "NO_PUBKEY"}
+    if rejected:
+        raise ValueError(f"gpgv reported {', '.join(sorted(rejected))}")
+    if "GOODSIG" not in keywords:
+        raise ValueError("gpgv reported no GOODSIG")
+    valid = [fields for fields in lines if len(fields) > 2 and fields[1] == "VALIDSIG"]
+    if len(valid) != 1:
+        raise ValueError(f"expected exactly one VALIDSIG, got {len(valid)}")
+    # VALIDSIG <signing-key fpr> <date> <timestamp> <expire> <version> <reserved> <pk algo> <hash algo>
+    #          <class> <primary-key fpr>
+    primary = valid[0][11] if len(valid[0]) > 11 else valid[0][2]
+    if primary.upper() not in allowed:
+        raise ValueError(f"signed by {primary}, which is not an allowed release key "
+                         f"({', '.join(sorted(allowed))})")
+    return primary.upper()
+
+
+def verify(archive: str, url: str, pinned: str, keys: str, allowed: set[str], tmp: str) -> str:
     if pinned:
         actual = sha256(archive)
         if actual != pinned.lower():
@@ -106,14 +153,19 @@ def verify(archive: str, url: str, pinned: str, keys: str, tmp: str) -> str:
         out.write(dearmor(fp.read()))
     result = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, archive + ".sig", archive],
                             capture_output=True, text=True)
-    if result.returncode != 0 or "[GNUPG:] VALIDSIG" not in result.stdout:
-        die(f"swift.org PGP signature check failed for {url} against {keys} (if swift.org added a "
-            f"signing key, refresh that file from https://www.swift.org/keys/all-keys.asc):\n{result.stderr}")
-    fingerprint = re.search(r"\[GNUPG:\] VALIDSIG (\S+)", result.stdout).group(1)
+    try:
+        if result.returncode != 0:
+            raise ValueError(f"gpgv exited {result.returncode}")
+        fingerprint = check_gpgv_status(result.stdout, allowed)
+    except ValueError as exc:
+        die(f"swift.org PGP signature check failed for {url}: {exc} (keys {keys}; if swift.org rotated "
+            f"its release key, refresh that file from https://www.swift.org/keys/all-keys.asc and pass "
+            f"--key-fingerprint):\n{result.stdout}{result.stderr}")
     return f"swift.org PGP signature {fingerprint}, sha256 {sha256(archive)}"
 
 
-def install_toolchain(version: str, dest: str, archive: str | None, pinned: str, keys: str) -> str:
+def install_toolchain(version: str, dest: str, archive: str | None, pinned: str, keys: str,
+                      allowed: set[str]) -> str:
     directory, suffix = ubuntu_platform()
     name = f"swift-{version}-RELEASE"
     url = f"https://download.swift.org/swift-{version}-release/{directory}/{name}/{name}-{suffix}.tar.gz"
@@ -131,17 +183,27 @@ def install_toolchain(version: str, dest: str, archive: str | None, pinned: str,
                 die(f"no swift.org toolchain for Apple Swift {version} at {url} ({error}). The CLT's "
                     f"swiftinterface files need a compiler of the same version; pass swift_version to "
                     f"choose another release.")
-        provenance = verify(local, url, pinned, keys, tmp)
+        provenance = verify(local, url, pinned, keys, allowed, tmp)
         staged = os.path.join(tmp, "toolchain")
         os.mkdir(staged)
         with tarfile.open(local) as tar:
             members = []
+            names: set[str] = set()
             for member in tar.getmembers():
                 parts = member.name.split("/", 1)
                 if len(parts) < 2 or not parts[1]:
                     continue
                 member.name = parts[1]
+                if member.islnk():
+                    # Hard-link targets are archive paths too: strip the same top-level directory, and
+                    # accept only a link to a member already extracted (tar always stores it first).
+                    link = member.linkname.split("/", 1)
+                    if len(link) < 2 or link[1] not in names:
+                        die(f"toolchain archive hard link {member.name} -> {member.linkname} does not "
+                            f"point at an earlier toolchain file")
+                    member.linkname = link[1]
                 members.append(member)
+                names.add(member.name)
             tar.extractall(staged, members=members, filter="tar")
         if os.path.lexists(dest):
             shutil.rmtree(dest)
@@ -212,8 +274,8 @@ def write_ld64_wrapper(tools: str, real: str) -> str:
 # ld64.lld with the Apple-ld-only warning switches lld 18 rejects removed: {drop}
 args=()
 for arg in "$@"; do
-  case " {drop} " in
-    *" $arg "*) ;;
+  case "$arg" in
+    {"|".join(shlex.quote(flag) for flag in LD64_DROP)}) ;;
     *) args+=("$arg") ;;
   esac
 done
@@ -242,8 +304,15 @@ def main() -> int:
     parser.add_argument("--swift-version", default="auto", help="swift.org release (default: the CLT's)")
     parser.add_argument("--sha256", default="", help="Pin the toolchain archive instead of checking its signature")
     parser.add_argument("--keys", default=KEYS_FILE, help="swift.org public keys (ASCII armor)")
+    parser.add_argument("--key-fingerprint", action="append",
+                        help="Primary-key fingerprint allowed to sign the toolchain (repeat; default: the "
+                             "Swift 6.x Release Signing Key)")
     parser.add_argument("--archive", help="Use this already-downloaded toolchain archive (requires --sha256)")
     args = parser.parse_args()
+    if not re.fullmatch(r"\d+\.\d+(\.\d+)?", args.macos_min):
+        die(f"--macos-min {args.macos_min!r} is not a macOS version such as 13.0")
+    if args.swift_version != "auto" and not re.fullmatch(r"\d+\.\d+(\.\d+)?", args.swift_version):
+        die(f"--swift-version {args.swift_version!r} is not a release such as 6.4.2")
 
     sdk = os.path.realpath(args.sdk)
     clt = os.path.realpath(args.clt_swift)
@@ -261,7 +330,8 @@ def main() -> int:
     out = os.path.realpath(args.out)
     os.makedirs(out, exist_ok=True)
     toolchain = os.path.join(out, "toolchain")
-    source = install_toolchain(version, toolchain, args.archive, args.sha256, os.path.realpath(args.keys))
+    allowed = {fpr.upper() for fpr in (args.key_fingerprint or RELEASE_KEYS)}
+    source = install_toolchain(version, toolchain, args.archive, args.sha256, os.path.realpath(args.keys), allowed)
     swiftc = os.path.join(toolchain, "usr/bin/swiftc")
     banner = subprocess.run([swiftc, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     if f"Swift version {version}" not in banner:
@@ -283,6 +353,11 @@ def main() -> int:
     ld64 = write_ld64_wrapper(tools, ld64)
     bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool_link, version)
     build_wrapper = write_build_wrapper(out, toolchain, tools)
+    for path in (sdk, resource, ld64):
+        # The FLAGS values are space-separated for `swiftc $SWIFT_MACOS_ARM64_FLAGS`; a path with
+        # whitespace would split into separate arguments.
+        if re.search(r"\s", path):
+            die(f"{path} contains whitespace; use a work directory without spaces")
     common = ["-sdk", sdk, "-resource-dir", resource, *link_flags(sdk, ld64)]
     env = {
         "SWIFTC": swiftc,
@@ -297,6 +372,8 @@ def main() -> int:
     }
     with open(os.path.join(out, "env"), "w") as fp:
         for key, value in env.items():
+            if "\n" in value or "\r" in value:
+                die(f"{key} contains a line break; refusing to write it to the env file")
             fp.write(f"{key}={value}\n")
     print(f"setup-macos-swift: {banner.splitlines()[0]}", file=sys.stderr)
     print(f"setup-macos-swift: toolchain {source}", file=sys.stderr)

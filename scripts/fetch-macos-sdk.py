@@ -88,13 +88,35 @@ def xar_payload_info(fp) -> tuple[int, int, tuple[str, str]]:
     for fe in toc.iter("file"):
         if fe.findtext("name") == "Payload":
             data_node = fe.find("data")
-            sha_node = data_node.find("archived-checksum")
+            sha_node = data_node.find("archived-checksum") if data_node is not None else None
+            if sha_node is None or not (sha_node.text or "").strip():
+                sys.exit("fetch-macos-sdk: xar Payload has no archived-checksum; refusing an unverified payload")
             return (
                 heap + int(data_node.findtext("offset")),
                 int(data_node.findtext("length")),
-                (sha_node.get("style", "").lower(), sha_node.text.strip()),
+                (sha_node.get("style", "").lower(), sha_node.text.strip().lower()),
             )
     sys.exit("fetch-macos-sdk: no Payload entry found inside xar package")
+
+
+XAR_CHECKSUMS = ("sha1", "sha256", "sha512", "md5")
+
+
+def verify_payload(fp, off: int, length: int, alg: str, expected_digest: str, name: str) -> None:
+    """Hash the xar heap bytes of the Payload against the TOC's archived-checksum."""
+    if alg not in XAR_CHECKSUMS:
+        sys.exit(f"fetch-macos-sdk: {name}: unsupported xar checksum style {alg!r}")
+    fp.seek(off)
+    hasher = hashlib.new(alg)
+    remaining = length
+    while remaining > 0:
+        chunk = fp.read(min(1 << 20, remaining))
+        if not chunk:
+            sys.exit(f"fetch-macos-sdk: {name}: truncated xar Payload")
+        hasher.update(chunk)
+        remaining -= len(chunk)
+    if hasher.hexdigest() != expected_digest:
+        sys.exit(f"fetch-macos-sdk: {name}: xar Payload checksum mismatch")
 
 
 class PbzxReader(io.RawIOBase):
@@ -114,14 +136,69 @@ class PbzxReader(io.RawIOBase):
 
     def readinto(self, target) -> int:
         while not self.buf and self.left > 0:
-            _, chunk_len = struct.unpack(">QQ", self.fp.read(16))
+            header = self.fp.read(16)
+            if len(header) != 16 or self.left < 16:
+                sys.exit("fetch-macos-sdk: truncated pbzx chunk header")
+            _, chunk_len = struct.unpack(">QQ", header)
+            if chunk_len > self.left - 16:
+                sys.exit(f"fetch-macos-sdk: pbzx chunk of {chunk_len} bytes runs past the Payload")
             chunk = self.fp.read(chunk_len)
+            if len(chunk) != chunk_len:
+                sys.exit("fetch-macos-sdk: truncated pbzx chunk")
             self.left -= 16 + chunk_len
             self.buf = lzma.decompress(chunk) if chunk[:6] == b"\xfd7zXZ\x00" else chunk
         count = min(len(target), len(self.buf))
         target[:count] = self.buf[:count]
         self.buf = self.buf[count:]
         return count
+
+
+def write_entry(dest_parent: str, rel: str, mode: int, nlink: int, key: tuple[int, int], payload: bytes,
+                hardlinks: dict[tuple[int, int], str], skipped: set[tuple[int, int]]) -> None:
+    """Write one cpio entry under dest_parent, never outside it.
+
+    rel must be a plain relative path (no absolute path, no `..`), and no directory on the way may
+    be a symlink, so a planted link cannot redirect later entries. Symlink *entries* are created
+    as-is (the SDK has relative ones such as MacOSX.sdk -> MacOSX27.2.sdk) but are never written
+    through."""
+    parts = rel.split("/")
+    if rel.startswith("/") or ".." in parts or "\0" in rel:
+        sys.exit(f"fetch-macos-sdk: refusing cpio entry outside the extraction root: {rel!r}")
+    parts = [part for part in parts if part not in ("", ".")]
+    if not parts:
+        return
+    root = os.path.realpath(dest_parent)
+    out_path = os.path.join(root, *parts)
+    parent = root
+    for part in parts[:-1]:
+        parent = os.path.join(parent, part)
+        if os.path.islink(parent):
+            sys.exit(f"fetch-macos-sdk: refusing to write {rel!r} through the symlink {parent}")
+    kind = mode & 0o170000
+    if kind == 0o040000:
+        if os.path.islink(out_path):
+            sys.exit(f"fetch-macos-sdk: directory entry {rel!r} is already a symlink")
+        os.makedirs(out_path, exist_ok=True)
+        return
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    if kind == 0o120000:
+        if os.path.lexists(out_path):
+            os.unlink(out_path)
+        os.symlink(payload.decode("utf-8", errors="surrogateescape"), out_path)
+    elif kind == 0o100000:
+        if os.path.lexists(out_path):
+            os.unlink(out_path)
+        if nlink > 1 and not payload:
+            if key in hardlinks:
+                os.link(hardlinks[key], out_path)
+                return
+            if key in skipped:
+                sys.exit(f"fetch-macos-sdk: {rel!r} is a hard link to an entry outside the selection")
+        with open(out_path, "wb") as out_fp:
+            out_fp.write(payload)
+        os.chmod(out_path, (mode & 0o777) | 0o200)
+        if nlink > 1:
+            hardlinks[key] = out_path
 
 
 def extract_tree(stream, dest_parent: str, select) -> None:
@@ -142,6 +219,7 @@ def extract_tree(stream, dest_parent: str, select) -> None:
             n -= len(read_exact(min(n, 1 << 20)))
 
     hardlinks: dict[tuple[int, int], str] = {}
+    skipped: set[tuple[int, int]] = set()
     while True:
         hdr = read_exact(76)
         if hdr[:6] != b"070707":
@@ -157,30 +235,11 @@ def extract_tree(stream, dest_parent: str, select) -> None:
             break
         rel = select(name)
         if not rel:
+            if nlink > 1 and filesize:
+                skipped.add((dev, ino))
             skip(filesize)
             continue
-        payload = read_exact(filesize)
-        out_path = os.path.join(dest_parent, rel)
-        kind = mode & 0o170000
-        if kind == 0o040000:
-            os.makedirs(out_path, exist_ok=True)
-            continue
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        if kind == 0o120000:
-            if os.path.lexists(out_path):
-                os.unlink(out_path)
-            os.symlink(payload.decode("utf-8", errors="surrogateescape"), out_path)
-        elif kind == 0o100000:
-            if nlink > 1 and not payload and (dev, ino) in hardlinks:
-                if os.path.lexists(out_path):
-                    os.unlink(out_path)
-                os.link(hardlinks[(dev, ino)], out_path)
-                continue
-            with open(out_path, "wb") as out_fp:
-                out_fp.write(payload)
-            os.chmod(out_path, (mode & 0o777) | 0o200)
-            if nlink > 1:
-                hardlinks[(dev, ino)] = out_path
+        write_entry(dest_parent, rel, mode, nlink, (dev, ino), read_exact(filesize), hardlinks, skipped)
 
 
 # Swift pieces of CommandLineTools/usr/lib that a Linux swiftc needs as its macOS -resource-dir.
@@ -227,18 +286,7 @@ def fetch_payload(url: str, size: int, tmp: str, name: str, dest_parent: str, se
     download_file(url, size, pkg_path)
     with open(pkg_path, "rb") as fp:
         off, length, (alg, expected_digest) = xar_payload_info(fp)
-        if alg in ("sha1", "sha256", "sha512"):
-            fp.seek(off)
-            hasher = hashlib.new(alg)
-            remaining = length
-            while remaining > 0:
-                chunk = fp.read(min(1 << 20, remaining))
-                if not chunk:
-                    break
-                hasher.update(chunk)
-                remaining -= len(chunk)
-            if hasher.hexdigest() != expected_digest:
-                sys.exit(f"fetch-macos-sdk: {name}: xar Payload checksum mismatch")
+        verify_payload(fp, off, length, alg, expected_digest, name)
         fp.seek(off)
         os.makedirs(dest_parent, exist_ok=True)
         extract_tree(io.BufferedReader(PbzxReader(fp, length), 1 << 20), dest_parent, select)
@@ -260,6 +308,7 @@ def extract_sdk_tree(stream, dest_parent: str) -> list[str]:
     marker = "/CommandLineTools/SDKs/"
     sdk_names: set[str] = set()
     hardlinks: dict[tuple[int, int], str] = {}
+    skipped: set[tuple[int, int]] = set()
     while True:
         hdr = read_exact(76)
         if hdr[:6] != b"070707":
@@ -275,34 +324,22 @@ def extract_sdk_tree(stream, dest_parent: str) -> list[str]:
             break
         payload = read_exact(filesize)
         idx = name.find(marker)
-        if idx < 0:
-            continue
-        rel = name[idx + len(marker):]
+        rel = name[idx + len(marker):] if idx >= 0 else ""
         if not rel:
+            if nlink > 1 and filesize:
+                skipped.add((dev, ino))
             continue
         sdk_names.add(rel.split("/", 1)[0])
-        out_path = os.path.join(dest_parent, rel)
-        kind = mode & 0o170000
-        if kind == 0o040000:
-            os.makedirs(out_path, exist_ok=True)
-            continue
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        if kind == 0o120000:
-            if os.path.lexists(out_path):
-                os.unlink(out_path)
-            os.symlink(payload.decode("utf-8", errors="surrogateescape"), out_path)
-        elif kind == 0o100000:
-            if nlink > 1 and not payload and (dev, ino) in hardlinks:
-                if os.path.lexists(out_path):
-                    os.unlink(out_path)
-                os.link(hardlinks[(dev, ino)], out_path)
-                continue
-            with open(out_path, "wb") as out_fp:
-                out_fp.write(payload)
-            os.chmod(out_path, (mode & 0o777) | 0o200)
-            if nlink > 1:
-                hardlinks[(dev, ino)] = out_path
+        write_entry(dest_parent, rel, mode, nlink, (dev, ino), payload, hardlinks, skipped)
     return sorted(sdk_names)
+
+
+def replace_path(path: str) -> None:
+    """Remove an existing output (directory tree, file or symlink, never a symlink's target)."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
 
 
 def main() -> int:
@@ -339,6 +376,11 @@ def main() -> int:
 
     out_dir = os.path.abspath(args.out)
     if os.path.lexists(out_dir) and not args.force:
+        if args.swift_out and not os.path.lexists(os.path.abspath(args.swift_out)):
+            # The Swift resources must come from the same CLT release as the SDK; the existing SDK's
+            # release is unknown, so refetch both rather than pairing it with the latest executables.
+            sys.exit(f"fetch-macos-sdk: {out_dir} exists but --swift-out {args.swift_out} does not; "
+                     "pass --force to fetch both from one CLT release")
         print(f"fetch-macos-sdk: {out_dir} already exists (use --force to replace)", file=sys.stderr)
         return 0
 
@@ -350,18 +392,7 @@ def main() -> int:
         download_file(url, size, pkg_path)
         with open(pkg_path, "rb") as fp:
             off, length, (alg, expected_digest) = xar_payload_info(fp)
-            if alg in ("sha1", "sha256", "sha512"):
-                fp.seek(off)
-                hasher = hashlib.new(alg)
-                remaining = length
-                while remaining > 0:
-                    chunk = fp.read(min(1 << 20, remaining))
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
-                    remaining -= len(chunk)
-                if hasher.hexdigest() != expected_digest:
-                    sys.exit("fetch-macos-sdk: xar Payload checksum mismatch")
+            verify_payload(fp, off, length, alg, expected_digest, SDK_PKG)
             fp.seek(off)
             sdk_root_tmp = os.path.join(tmp, "SDKs")
             os.makedirs(sdk_root_tmp, exist_ok=True)
@@ -375,11 +406,7 @@ def main() -> int:
         if not real_sdks:
             sys.exit(f"fetch-macos-sdk: no versioned MacOSX*.sdk extracted ({names})")
         best = max(real_sdks, key=lambda s: [int(x) for x in s[6:-4].split(".") if x.isdigit()])
-        if os.path.lexists(out_dir):
-            if os.path.isdir(out_dir) and not os.path.islink(out_dir):
-                shutil.rmtree(out_dir)
-            else:
-                os.unlink(out_dir)
+        replace_path(out_dir)
         os.rename(os.path.join(sdk_root_tmp, best), out_dir)
     print(f"fetch-macos-sdk: extracted {best} -> {out_dir}", file=sys.stderr)
     if args.swift_out:
@@ -394,6 +421,7 @@ def fetch_clt_swift(swift_out: str, pkgs: dict[str, tuple[str, int]], pid: str, 
         sys.exit(f"fetch-macos-sdk: CLT {pid} has no {' or '.join(EXECUTABLES_PKGS)} for the Swift resources")
     url, size = pkgs[names[0]]
     swift_out = os.path.abspath(swift_out)
+    os.makedirs(os.path.dirname(swift_out), exist_ok=True)
     print(f"fetch-macos-sdk: downloading {names[0]} from CLT {pid} ({size >> 20} MB) for Swift resources...",
           file=sys.stderr)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(swift_out), prefix=".clt-swift.") as tmp:
@@ -411,8 +439,7 @@ def fetch_clt_swift(swift_out: str, pkgs: dict[str, tuple[str, int]], pid: str, 
                        "swift_version": version, "swiftlang": build,
                        "sdk": os.path.basename(os.path.realpath(sdk_dir))}, fp, indent=2)
             fp.write("\n")
-        if os.path.lexists(swift_out):
-            shutil.rmtree(swift_out)
+        replace_path(swift_out)
         os.rename(staged, swift_out)
     print(f"fetch-macos-sdk: extracted CLT Swift {version} ({build}) resources -> {swift_out}/swift", file=sys.stderr)
 

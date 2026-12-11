@@ -88,6 +88,15 @@ runs:
         set -euo pipefail
         umask 077
 
+        # Deployment targets are spliced into compiler wrappers, CMake files and GITHUB_ENV lines.
+        version_re='^[0-9]+\.[0-9]+(\.[0-9]+)?$'
+        for pair in "macos_deployment_target=$MACOS_MIN" "ios_deployment_target=$IOS_MIN"; do
+          if [[ ! "${pair#*=}" =~ $version_re ]]; then
+            echo "::error::${pair%%=*} must look like 13.0 or 13.0.1"
+            exit 1
+          fi
+        done
+
         # Resolve effective SDK mode
         mode="$REQ_MODE"
         if [[ "$mode" == "auto" ]]; then

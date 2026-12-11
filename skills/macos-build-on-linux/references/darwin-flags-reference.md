@@ -28,7 +28,31 @@ All variables below are exported automatically by `ios-linux/ios-on-linux/action
 ## 3. `x86_64-apple-darwin` (Intel Mac)
 Identical variables with `x86_64_apple_darwin` / `X86_64_APPLE_DARWIN` / `x86_64-apple-macos15.0` and `CMAKE_TOOLCHAIN_MACOS_X86_64`.
 
-## 4. Packaging & Code Signing Commands
+## 4. Swift (`swiftc` / SwiftPM) for macOS
+With `sdk_mode: apple-clt` + `install_swift: 'true'` the action also installs a Linux `swiftc` of the SDK's compiler version and exports:
+
+| Variable | Value |
+|---|---|
+| `SWIFTC` | swift.org Linux `swiftc` (signature-checked against `scripts/swift-org-keys.asc`, or `swift_toolchain_sha256`) |
+| `SWIFT_TOOLCHAIN_DIR` | That toolchain's root (`usr/bin/swift`, `swift-build`, plugins) |
+| `SWIFT_VERSION_MACOS` | Toolchain version, e.g. `6.4.2` (defaults to the CLT's Apple Swift version) |
+| `SWIFT_RESOURCE_DIR_MACOS` | CLT `usr/lib/swift` (macosx compatibility archives, shims, clang resources) |
+| `SWIFT_MACOS_ARM64_FLAGS` | `-target arm64-apple-macos<min> -sdk $MACOSX_SDKROOT -resource-dir $SWIFT_RESOURCE_DIR_MACOS -use-ld=lld -Xclang-linker --ld-path=<ld64.lld wrapper> -Xclang-linker -isysroot -Xclang-linker $MACOSX_SDKROOT` (space-separated; paths contain no spaces) |
+| `SWIFT_MACOS_X86_64_FLAGS` | Same with `x86_64-apple-macos<min>` |
+| `SWIFT_SDK_BUNDLE_MACOS` | `darwin-clt.artifactbundle` (Swift SDK for `arm64-apple-macosx` / `x86_64-apple-macosx`) |
+| `SWIFT_SDKS_PATH_MACOS` | Directory to pass as `--swift-sdks-path` |
+| `SWIFT_BUILD_MACOS` | Wrapper: `"$SWIFT_BUILD_MACOS" arm64-apple-macosx -c release` runs `swift build --build-system native --swift-sdk <triple>` with `SDKROOT` unset |
+
+```bash
+"$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o app-arm64
+"$SWIFTC" $SWIFT_MACOS_X86_64_FLAGS -O main.swift -o app-x86_64
+llvm-lipo-18 -create app-arm64 app-x86_64 -output app
+rcodesign sign --binary-identifier com.example.app --code-signature-flags runtime app
+python3 scripts/check-swift-macos-binary.py app --arch arm64 --arch x86_64 --minos 13.0 \
+  --signed --hardened-runtime --identifier com.example.app
+```
+
+## 5. Packaging & Code Signing Commands
 ```bash
 # Universal Mach-O binary:
 llvm-lipo -create target/aarch64-apple-darwin/release/app target/x86_64-apple-darwin/release/app -output MyApp
