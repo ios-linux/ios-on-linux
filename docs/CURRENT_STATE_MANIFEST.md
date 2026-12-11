@@ -9,8 +9,8 @@
 
 | Artifact | Full OCI Reference / Value | Notes |
 |---|---|---|
-| **Final Golden `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:b0e7f76425ec46e1e31e9eeeb1245f13092b904ac3d1355f5a03cbd9295e0323` | `ios-linux/x86sim@ecfaf51826` (Wave L.1, `x86sim-0.11.0-277-gecfaf518-x86_64.AppImage`, `kCodegenVersion=0x5f`, fixes #13 boot memory spike) |
-| **Public `x86sim` Release Mirror** | `https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l.1` | Bit-identical Wave L.1 AppImage (`SHA-256: 5491af2c2f0e503c78e219359e0b8ca0c3f6b244ab9ec06b5beb395d79d834ff`, zero auth) |
+| **Final Golden `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:0d7f1853150b0c1536d7bd61fb6dc981f79e6786ec1042ed9e051682182e18e3` | `ios-linux/x86sim@b1fea28165` (Wave L.2, `x86sim-0.11.0-278-gb1fea281-x86_64.AppImage`, `kCodegenVersion=0x5f`, fixes #13 boot memory spike & #14 `-showBuildSettings` SDK identity) |
+| **Public `x86sim` Release Mirror** | `https://github.com/ios-linux/ios-on-linux/releases/tag/v0.11.0-wave-l.2` | Bit-identical Wave L.2 AppImage (`SHA-256: da7309b4ab457a881a9802f2eb44d1f0759c677a8ab6ca992f9543f394f8f24b`, zero auth) |
 | **Wave L `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:e5ad82fb4cb9fc2ec5fb0f26abd973b13f8799fe80687cfc8028b07e919a1fec` | `x86sim@93913fcabd`, `darling@765b4147ca`, `darlingserver@188d2c7fd2`, `kCodegenVersion=0x5f` |
 | **Wave K `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:de072623736a3fee90d32678097d0085e372359f9163b9e4b1ef71ab89e7089b` | `x86sim@3153499ce1`, `dynarmic@f0f9f366`, `metal2vulkan@2f15cd996`, `kCodegenVersion=0x5f` |
 | **Wave I+J `x86sim` OCI** | `ghcr.io/ios-linux/qualification-x86sim-ci@sha256:c8ea258712222976de170ec4b4d6dc7bb00abf42af4d549636525269342ea92a` | `x86sim@bac03a538f`, `dynarmic@b88438915d`, `kCodegenVersion=0x5e` |
@@ -27,7 +27,7 @@
 
 | Repository | Tracking Branch | Commit SHA | Role |
 |---|---|---|---|
-| `ios-linux/x86sim` | `main` | `ecfaf51826818241ed52a45e225804d72127bbd9` | Linux iOS Simulator runtime (`arm64jit`, `mtlvk`, `launcher`, `simshim`, `actool`, `ibtool`) |
+| `ios-linux/x86sim` | `main` | `b1fea28165649a4f9828867d76dcc8c1f7f56d8f` | Linux iOS Simulator runtime (`arm64jit`, `mtlvk`, `launcher`, `simshim`, `actool`, `ibtool`) |
 | `ios-linux/dynarmic` | `x86sim` | `f0f9f3663a7a9d0b73e3effb5a9fc60c5a586529` | ARM64 → x86-64 JIT/AOT translator (`external/dynarmic`) |
 | `ios-linux/metal2vulkan` | `x86sim` | `2f15cd9967dbce646f0592a2487a47f4fabccd61` | Metal IR → SPIR-V + Vulkan/Lavapipe runtime (`external/metal2vulkan`) |
 | `ios-linux/darling` | `x86sim-eeca5e9e` | `765b4147cab2986e1bf2606272d9255c738a79e6` | Darwin userspace & Mach/BSD emulation layer (`external/darling`) |

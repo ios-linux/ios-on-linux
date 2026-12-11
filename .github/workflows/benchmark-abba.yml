@@ -56,9 +56,9 @@ jobs:
           [[ "$ARM_A" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
           [[ "$ARM_B" =~ ^ghcr[.]io/ios-linux/qualification-x86sim-ci@sha256:[0-9a-f]{64}$ ]]
 
-          # Verify the public zero-auth Final Golden Wave L.1 release mirror is live
-          curl -fsSL https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l.1/SHA256SUMS \
-            | grep -q "5491af2c2f0e503c78e219359e0b8ca0c3f6b244ab9ec06b5beb395d79d834ff"
+          # Verify the public zero-auth Final Golden Wave L.2 release mirror is live
+          curl -fsSL https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l.2/SHA256SUMS \
+            | grep -q "da7309b4ab457a881a9802f2eb44d1f0759c677a8ab6ca992f9543f394f8f24b"
 
           cat <<EOF
           ABBA inputs validated!
