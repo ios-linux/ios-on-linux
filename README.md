@@ -246,7 +246,7 @@ jobs:
           # clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64
           # Swift alternative (apple-clt + install_swift: 'true'):
           # "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o out-arm64
-          # "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release
+          # env -u SDKROOT "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release
 
       - name: Assemble Universal .app, sign with rcodesign, package UDIF .dmg & product .pkg
         id: pkg
@@ -296,7 +296,7 @@ jobs:
 
 - **What it fetches:** `fetch-macos-sdk.py --swift-out` takes the Swift pieces of the CLT's `CLTools_Executables.pkg`: `usr/lib/swift/macosx` (compatibility and back-deployment archives), the Swift shims/API notes, and the clang resource headers. These are about 30 MB extracted, and come under the same `accept_apple_clt_license` consent. `setup-macos-swift.py` then installs the swift.org Ubuntu toolchain with the **same compiler version** that wrote the SDK's `.swiftinterface` files (read from the SDK, e.g. Swift 6.4.2). It checks the toolchain's swift.org PGP signature against the committed [`scripts/swift-org-keys.asc`](scripts/swift-org-keys.asc), or a `swift_toolchain_sha256` pin, and downloads about 1.4 GB.
 - **Linking:** links go through Ubuntu's `ld64.lld-18` (swift.org's `lld` refuses Mach-O), against the SDK `.tbd` stubs. The result links only `/usr/lib/swift`, `/usr/lib` and `/System/Library`. Overlay dylibs are weak-linked, so `-mmacosx-version-min` / `macos_deployment_target` back-deployment works.
-- **SwiftPM:** `$SWIFT_SDKS_PATH_MACOS` holds `darwin-clt.artifactbundle` (`swift-sdk.json` + `toolset.json`, with `llvm-libtool-darwin-18` as the librarian). Build with `swift build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx` (or `x86_64-apple-macosx`).
+- **SwiftPM:** `$SWIFT_SDKS_PATH_MACOS` holds `darwin-clt.artifactbundle` (`swift-sdk.json` + `toolset.json`, with `llvm-libtool-darwin-18` as the librarian). Build with `env -u SDKROOT swift build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx` (or `x86_64-apple-macosx`). Unset `SDKROOT` because SwiftPM compiles `Package.swift` for the Linux host. The Linux `swiftc` would otherwise pick up the `MacOSX.sdk` that the action exports for clang.
 - **Macros:** the Linux toolchain's host plugins run. `@Observable` and the stdlib macros work. Foundation's `#Predicate`/`#Expression` don't: they expand to `FoundationEssentials`, which Apple's SDK does not export under that name. SwiftUI `#Preview` has no Linux plugin.
 - **x86_64 note:** the linker may warn about the CLT's `CompatibilityPacks` archive for x86_64. It is harmless.
 - **Acceptance CI:** [`swift-macos-linux.yml`](.github/workflows/swift-macos-linux.yml) runs these steps on `ubuntu-24.04`:

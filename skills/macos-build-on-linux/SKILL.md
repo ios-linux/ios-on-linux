@@ -27,7 +27,7 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
    - **Raw Clang / Obj-C:** `clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64`.
    - **Swift (`apple-clt` + `install_swift: 'true'`):**
      - `"$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o out-arm64` (and `$SWIFT_MACOS_X86_64_FLAGS`).
-     - Or `"$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release`.
+     - Or `env -u SDKROOT "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release`. Unset `SDKROOT`, or the host `Package.swift` build uses `MacOSX.sdk`.
      - `@Observable` works. `#Predicate`/`#Expression`/`#Preview` don't. Check outputs with `python3 scripts/check-swift-macos-binary.py BIN --arch arm64 --arch x86_64 --minos 13.0 --signed --hardened-runtime`.
    - **Swift (`xcode-archive` mode):** `xtool dev build --triple arm64-apple-macosx` or `swiftc $SWIFT_MACOS_ARM64_FLAGS ...`.
 4. **Assemble Universal `.app`, Sign (`rcodesign`), and Package Genuine UDIF `.dmg` & `.pkg` (`actions/package-macos@main`):**

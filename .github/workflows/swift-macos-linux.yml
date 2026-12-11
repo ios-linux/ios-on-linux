@@ -91,6 +91,9 @@ jobs:
 
       - name: SwiftPM (swift build --swift-sdk) with @Observable and a static library product
         run: |
+          # SwiftPM compiles Package.swift for the Linux host, and the Linux swiftc honours SDKROOT, which
+          # setup-apple-sdk exports for clang; unset it (the target SDK comes from the Swift SDK bundle).
+          unset SDKROOT
           for triple in arm64-apple-macosx x86_64-apple-macosx; do
             arch=${triple%%-*}
             "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --package-path "$EXAMPLE" \
