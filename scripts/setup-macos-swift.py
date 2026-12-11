@@ -239,7 +239,15 @@ def main() -> int:
     if version != meta["swift_version"]:
         print(f"setup-macos-swift: warning: Swift {version} differs from the CLT's {meta['swift_version']} "
               f"({meta['swiftlang']}); SDK swiftinterface files may not build", file=sys.stderr)
-    bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool, version)
+    # SwiftPM passes Darwin libtool arguments (-static -o out @filelist) only when the librarian's
+    # basename is `libtool`; anything else gets ar-style `crs`, which llvm-libtool-darwin rejects.
+    tools = os.path.join(out, "bin")
+    os.makedirs(tools, exist_ok=True)
+    libtool_link = os.path.join(tools, "libtool")
+    if os.path.lexists(libtool_link):
+        os.unlink(libtool_link)
+    os.symlink(libtool, libtool_link)
+    bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool_link, version)
     build_wrapper = write_build_wrapper(out, toolchain)
     common = ["-sdk", sdk, "-resource-dir", resource, *link_flags(sdk, ld64)]
     env = {
