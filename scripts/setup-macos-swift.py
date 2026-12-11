@@ -19,6 +19,7 @@ export under that module name, and SwiftUI's #Preview has no Linux plugin.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -65,21 +66,43 @@ def sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def dearmor(armored: str) -> bytes:
+    """OpenPGP ASCII armor -> binary packets, for every block (a gpgv keyring is just key packets)."""
+    packets = b""
+    lines = iter(armored.splitlines())
+    for line in lines:
+        if not line.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"):
+            continue
+        for header in lines:  # armor headers end at the first blank line
+            if not header.strip():
+                break
+        body = []
+        for row in lines:
+            if row.startswith("-----END PGP PUBLIC KEY BLOCK-----"):
+                break
+            if not row.startswith("="):  # skip the CRC-24 checksum line
+                body.append(row.strip())
+        packets += base64.b64decode("".join(body))
+    if not packets:
+        die("no OpenPGP public key block in the swift.org keys file")
+    return packets
+
+
 def verify(archive: str, url: str, pinned: str, tmp: str) -> str:
     if pinned:
         actual = sha256(archive)
         if actual != pinned.lower():
             die(f"{os.path.basename(archive)} SHA-256 {actual} does not match the pinned {pinned}")
         return f"sha256 {actual} (pinned)"
-    if not (shutil.which("gpg") and shutil.which("gpgv")):
-        die("gpg and gpgv are required to check the swift.org signature (or pass --sha256)")
+    if not shutil.which("gpgv"):
+        die("gpgv is required to check the swift.org signature (or pass --sha256)")
     keys = os.path.join(tmp, "all-keys.asc")
     keyring = os.path.join(tmp, "swift-keys.gpg")
     download(KEYS_URL, keys)
     download(url + ".sig", archive + ".sig")
-    # gpgv checks against a plain keyring: no GNUPGHOME, trust database or gpg-agent socket involved.
-    subprocess.run(["gpg", "--batch", "--yes", "--dearmor", "--output", keyring, keys], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # gpgv checks against a plain binary keyring: no GNUPGHOME, trust database or gpg-agent involved.
+    with open(keys, encoding="ascii", errors="replace") as fp, open(keyring, "wb") as out:
+        out.write(dearmor(fp.read()))
     result = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, archive + ".sig", archive],
                             capture_output=True, text=True)
     if result.returncode != 0 or "[GNUPG:] VALIDSIG" not in result.stdout:
