@@ -31,7 +31,9 @@ import tarfile
 import tempfile
 import urllib.request
 
-KEYS_URL = "https://www.swift.org/keys/all-keys.asc"
+# Public release-signing keys from https://www.swift.org/keys/all-keys.asc, committed as the trust
+# root so verification needs no key download. Refresh the file when swift.org adds a signing key.
+KEYS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "swift-org-keys.asc")
 TRIPLES = ("arm64-apple-macosx", "x86_64-apple-macosx")
 
 
@@ -88,7 +90,7 @@ def dearmor(armored: str) -> bytes:
     return packets
 
 
-def verify(archive: str, url: str, pinned: str, tmp: str) -> str:
+def verify(archive: str, url: str, pinned: str, keys: str, tmp: str) -> str:
     if pinned:
         actual = sha256(archive)
         if actual != pinned.lower():
@@ -96,9 +98,7 @@ def verify(archive: str, url: str, pinned: str, tmp: str) -> str:
         return f"sha256 {actual} (pinned)"
     if not shutil.which("gpgv"):
         die("gpgv is required to check the swift.org signature (or pass --sha256)")
-    keys = os.path.join(tmp, "all-keys.asc")
     keyring = os.path.join(tmp, "swift-keys.gpg")
-    download(KEYS_URL, keys)
     download(url + ".sig", archive + ".sig")
     # gpgv checks against a plain binary keyring: no GNUPGHOME, trust database or gpg-agent involved.
     with open(keys, encoding="ascii", errors="replace") as fp, open(keyring, "wb") as out:
@@ -106,12 +106,13 @@ def verify(archive: str, url: str, pinned: str, tmp: str) -> str:
     result = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, archive + ".sig", archive],
                             capture_output=True, text=True)
     if result.returncode != 0 or "[GNUPG:] VALIDSIG" not in result.stdout:
-        die(f"swift.org PGP signature check failed for {url}:\n{result.stderr}")
+        die(f"swift.org PGP signature check failed for {url} against {keys} (if swift.org added a "
+            f"signing key, refresh that file from https://www.swift.org/keys/all-keys.asc):\n{result.stderr}")
     fingerprint = re.search(r"\[GNUPG:\] VALIDSIG (\S+)", result.stdout).group(1)
     return f"swift.org PGP signature {fingerprint}, sha256 {sha256(archive)}"
 
 
-def install_toolchain(version: str, dest: str, archive: str | None, pinned: str) -> str:
+def install_toolchain(version: str, dest: str, archive: str | None, pinned: str, keys: str) -> str:
     directory, suffix = ubuntu_platform()
     name = f"swift-{version}-RELEASE"
     url = f"https://download.swift.org/swift-{version}-release/{directory}/{name}/{name}-{suffix}.tar.gz"
@@ -129,7 +130,7 @@ def install_toolchain(version: str, dest: str, archive: str | None, pinned: str)
                 die(f"no swift.org toolchain for Apple Swift {version} at {url} ({error}). The CLT's "
                     f"swiftinterface files need a compiler of the same version; pass swift_version to "
                     f"choose another release.")
-        provenance = verify(local, url, pinned, tmp)
+        provenance = verify(local, url, pinned, keys, tmp)
         staged = os.path.join(tmp, "toolchain")
         os.mkdir(staged)
         with tarfile.open(local) as tar:
@@ -190,6 +191,7 @@ def main() -> int:
     parser.add_argument("--macos-min", default="13.0", help="Deployment target for the exported flags")
     parser.add_argument("--swift-version", default="auto", help="swift.org release (default: the CLT's)")
     parser.add_argument("--sha256", default="", help="Pin the toolchain archive instead of checking its signature")
+    parser.add_argument("--keys", default=KEYS_FILE, help="swift.org public keys (ASCII armor)")
     parser.add_argument("--archive", help="Use this already-downloaded toolchain archive (requires --sha256)")
     args = parser.parse_args()
 
@@ -208,7 +210,7 @@ def main() -> int:
     out = os.path.realpath(args.out)
     os.makedirs(out, exist_ok=True)
     toolchain = os.path.join(out, "toolchain")
-    source = install_toolchain(version, toolchain, args.archive, args.sha256)
+    source = install_toolchain(version, toolchain, args.archive, args.sha256, os.path.realpath(args.keys))
     swiftc = os.path.join(toolchain, "usr/bin/swiftc")
     banner = subprocess.run([swiftc, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     if f"Swift version {version}" not in banner:
