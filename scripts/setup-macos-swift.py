@@ -197,6 +197,32 @@ exec env -u SDKROOT {shlex.quote(os.path.join(toolchain, "usr/bin/swift"))} buil
     return path
 
 
+# Apple ld (ld-prime) options that SwiftPM or swift-driver pass for Darwin and lld 18 rejects; dropping
+# them changes no output (they only toggle warnings).
+LD64_DROP = ("-no_warn_duplicate_libraries",)
+
+
+def write_ld64_wrapper(tools: str, real: str) -> str:
+    path = os.path.join(tools, "ld64.lld")
+    if os.path.lexists(path):
+        os.unlink(path)
+    drop = " ".join(shlex.quote(flag) for flag in LD64_DROP)
+    with open(path, "w") as fp:
+        fp.write(f"""#!/usr/bin/env bash
+# ld64.lld with the Apple-ld-only warning switches lld 18 rejects removed: {drop}
+args=()
+for arg in "$@"; do
+  case " {drop} " in
+    *" $arg "*) ;;
+    *) args+=("$arg") ;;
+  esac
+done
+exec {shlex.quote(real)} "${{args[@]}}"
+""")
+    os.chmod(path, 0o755)
+    return path
+
+
 def link_flags(sdk: str, ld64: str) -> list[str]:
     # swift-driver links Darwin through clang. --ld-path selects ld64.lld; -isysroot lets clang read
     # SDKSettings.json, so LC_BUILD_VERSION records the real SDK version instead of the deployment target.
@@ -254,6 +280,7 @@ def main() -> int:
         if os.path.lexists(link):
             os.unlink(link)
         os.symlink(target, link)
+    ld64 = write_ld64_wrapper(tools, ld64)
     bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool_link, version)
     build_wrapper = write_build_wrapper(out, toolchain, tools)
     common = ["-sdk", sdk, "-resource-dir", resource, *link_flags(sdk, ld64)]
