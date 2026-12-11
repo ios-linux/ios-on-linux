@@ -175,7 +175,7 @@ def write_bundle(out: str, sdk: str, resource: str, toolchain: str, ld64: str, l
     return bundle
 
 
-def write_build_wrapper(out: str, toolchain: str) -> str:
+def write_build_wrapper(out: str, toolchain: str, tools: str) -> str:
     """`swift-build-macos <triple> [swift build args]`: SwiftPM against the bundle, with the two Linux-host fixes."""
     path = os.path.join(out, "swift-build-macos")
     with open(path, "w") as fp:
@@ -185,7 +185,9 @@ def write_build_wrapper(out: str, toolchain: str) -> str:
 #   SDKROOT, which setup-apple-sdk exports (MacOSX.sdk) for clang.
 # - --build-system native: SwiftPM 6.4's default Swift Build engine needs Xcode's MacOSX.platform
 #   specs, which the Command Line Tools do not ship.
+# - {tools} (libtool, dsymutil) goes first on PATH for SwiftPM's Darwin tool lookup.
 set -euo pipefail
+export PATH={shlex.quote(tools)}:"$PATH"
 triple=${{1:?usage: swift-build-macos <arm64-apple-macosx|x86_64-apple-macosx> [swift build args]}}
 shift
 exec env -u SDKROOT {shlex.quote(os.path.join(toolchain, "usr/bin/swift"))} build --build-system native \\
@@ -209,6 +211,7 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="Output directory (toolchain, bundle, env)")
     parser.add_argument("--ld64", required=True, help="ld64.lld that can parse the SDK's .tbd stubs")
     parser.add_argument("--libtool", default="llvm-libtool-darwin-18", help="Darwin libtool for SwiftPM")
+    parser.add_argument("--dsymutil", default="dsymutil-18", help="dsymutil for SwiftPM release builds")
     parser.add_argument("--macos-min", default="13.0", help="Deployment target for the exported flags")
     parser.add_argument("--swift-version", default="auto", help="swift.org release (default: the CLT's)")
     parser.add_argument("--sha256", default="", help="Pin the toolchain archive instead of checking its signature")
@@ -221,6 +224,7 @@ def main() -> int:
     resource = os.path.join(clt, "swift")
     ld64 = shutil.which(args.ld64) or die(f"{args.ld64} not found")
     libtool = shutil.which(args.libtool) or die(f"{args.libtool} not found")
+    dsymutil = shutil.which(args.dsymutil) or die(f"{args.dsymutil} not found")
     with open(os.path.join(clt, "clt-swift.json")) as fp:
         meta = json.load(fp)
     for required in (os.path.join(sdk, "SDKSettings.json"), os.path.join(sdk, "usr/lib/swift/shims"),
@@ -244,11 +248,14 @@ def main() -> int:
     tools = os.path.join(out, "bin")
     os.makedirs(tools, exist_ok=True)
     libtool_link = os.path.join(tools, "libtool")
-    if os.path.lexists(libtool_link):
-        os.unlink(libtool_link)
-    os.symlink(libtool, libtool_link)
+    # Release builds for Darwin also run dsymutil; SwiftPM finds it on PATH (the wrapper prepends tools).
+    for name, target in (("libtool", libtool), ("dsymutil", dsymutil)):
+        link = os.path.join(tools, name)
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.symlink(target, link)
     bundle = write_bundle(out, sdk, resource, toolchain, ld64, libtool_link, version)
-    build_wrapper = write_build_wrapper(out, toolchain)
+    build_wrapper = write_build_wrapper(out, toolchain, tools)
     common = ["-sdk", sdk, "-resource-dir", resource, *link_flags(sdk, ld64)]
     env = {
         "SWIFTC": swiftc,

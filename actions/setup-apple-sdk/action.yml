@@ -395,6 +395,7 @@ runs:
             --out "$swift_out" \
             --ld64 /usr/bin/ld64.lld-18 \
             --libtool /usr/bin/llvm-libtool-darwin-18 \
+            --dsymutil /usr/bin/dsymutil-18 \
             --macos-min "$MACOS_MIN" \
             --swift-version "$SWIFT_VERSION_REQ" \
             "${pin_args[@]}"
