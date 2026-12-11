@@ -155,7 +155,7 @@ export X86SIM_APP_AOT=0
 export A64_BOOTWATCH=0
 export A64_DROP=com.apple.PosterBoard
 # Optional daemon controls (passd/financed are paused by default for lower CI CPU):
-# export X86SIM_ENABLE_PASSKIT=1           # or pass --passkit to x86sim start
+# export X86SIM_ENABLE_PASSKIT=1           # or: x86sim start ci-dev --passkit
 # export X86SIM_KEEP_DAEMONS=passd,financed
 
 # 3. Stage Apple simulator support once & fetch iOS 27.2 runtime (24B8117)
@@ -163,7 +163,8 @@ x86sim ctl xip applesim ./XcodeSystemResources.pkg --out "$X86SIM_APPLESIM"
 x86sim runtime fetch 24B8117
 
 # 4. Create, boot, install, launch, interact & collect artifacts
-x86sim device create ci-dev --model "iPhone 17 Pro" --runtime 24B8117 --fidelity 1x
+x86sim device create --model "iPhone 17 Pro" --ios 24B8117 ci-dev
+x86sim --phone ci-dev fidelity 1x          # or fast (2x); applied at the next boot
 x86sim start ci-dev > sim-boot.log 2>&1
 x86sim --phone ci-dev wait home 600
 x86sim --phone ci-dev install ./HelloIOSLinux.app
@@ -171,7 +172,7 @@ x86sim --phone ci-dev launch org.ioslinux.hello-ios-linux > app-stdout.log 2>&1
 sleep 5
 x86sim --phone ci-dev tap 200 320
 x86sim --phone ci-dev screenshot ./screen.png
-x86sim --phone ci-dev log show --last 3m > os_log.txt || true
+x86sim --phone ci-dev logs org.ioslinux.hello-ios-linux --lines 2000 > os_log.txt || true   # app os_log + last crash, symbolicated
 find "$X86SIM_DATA" \( -name '*.ips' -o -name '*.crash' \) -exec cp {} ./crash-reports/ \; || true
 
 # 5. Clean shutdown & wipe temporary Apple support files

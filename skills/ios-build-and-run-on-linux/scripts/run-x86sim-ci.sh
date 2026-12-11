@@ -26,17 +26,19 @@ trap cleanup EXIT
 
 START_ARGS=("$DEV_NAME")
 if [[ "${X86SIM_ENABLE_PASSKIT:-0}" == "1" ]]; then
-  START_ARGS=(--passkit "$DEV_NAME")
+  # x86sim takes the device name only as the first argument after `start`.
+  START_ARGS=("$DEV_NAME" --passkit)
 fi
 
-x86sim device create "$DEV_NAME" --model "iPhone 17 Pro" --runtime "$IOS_BUILD" --fidelity "$FIDELITY"
+x86sim device create --model "iPhone 17 Pro" --ios "$IOS_BUILD" "$DEV_NAME"
+x86sim --phone "$DEV_NAME" fidelity "$FIDELITY"   # per-device setting, applied at the next boot
 x86sim start "${START_ARGS[@]}" > "$OUT_DIR/sim-boot.log" 2>&1
 x86sim --phone "$DEV_NAME" wait home 600
 x86sim --phone "$DEV_NAME" install "$APP_BUNDLE"
 x86sim --phone "$DEV_NAME" launch "$BUNDLE_ID" > "$OUT_DIR/app-launch.log" 2>&1
 sleep 5
 x86sim --phone "$DEV_NAME" screenshot "$OUT_DIR/app-launch.png"
-x86sim --phone "$DEV_NAME" log show --last 3m > "$OUT_DIR/os_log.txt" 2>&1 || true
+x86sim --phone "$DEV_NAME" logs "$BUNDLE_ID" --lines 2000 > "$OUT_DIR/os_log.txt" 2>&1 || true
 find "$X86SIM_DATA" \( -name '*.ips' -o -name '*.crash' \) -exec cp -f {} "$OUT_DIR/crash-reports/" \; 2>/dev/null || true
 
 echo "x86sim CI run complete. Evidence saved to $OUT_DIR"

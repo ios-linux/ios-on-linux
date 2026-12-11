@@ -29,7 +29,7 @@ Use this skill whenever building an iOS app (`arm64-apple-ios-simulator` or `arm
 2. Export headless CI flags:
    - `X86SIM_DATA=/mnt/x86sim/data`, `X86SIM_CACHE=/mnt/x86sim/cache`, `X86SIM_APPLESIM=/mnt/x86sim/data/applesim`
    - `X86SIM_NO_AUTO_AOT=1`, `X86SIM_APP_AOT=0`, `A64_BOOTWATCH=0`, `A64_DROP=com.apple.PosterBoard`
-   - Optional PassKit / daemon flags: `X86SIM_ENABLE_PASSKIT=1` (or `x86sim start --passkit`), `X86SIM_KEEP_DAEMONS=passd,financed`.
+   - Optional PassKit / daemon flags: `X86SIM_ENABLE_PASSKIT=1` (or `x86sim start <device> --passkit`), `X86SIM_KEEP_DAEMONS=passd,financed`.
 3. Stage Apple simulator support (`x86sim ctl xip applesim XcodeSystemResources.pkg --out "$X86SIM_APPLESIM"`) and fetch the runtime (`x86sim runtime fetch 24B8117`).
 4. Run [`scripts/run-x86sim-ci.sh`](scripts/run-x86sim-ci.sh) (or invoke `.github/workflows/run-ios-x86sim.yml@main`) to boot (`1x` Fast CI or `fast` `2x` Retina), install, launch, run taps/assertions, capture stdout/stderr/`os_log`/crash reports (`.ips`/`.crash`)/screenshots, and shut down cleanly.
 

@@ -4,14 +4,16 @@
 ```bash
 x86sim ctl xip applesim ./XcodeSystemResources.pkg --out "$X86SIM_APPLESIM"
 x86sim runtime fetch 24B8117
-x86sim device create ci-dev --model "iPhone 17 Pro" --runtime 24B8117 --fidelity 1x   # or --fidelity fast (2x)
-x86sim start ci-dev                     # pass --passkit if app uses PassKit/Apple Pay
+x86sim device create --model "iPhone 17 Pro" --ios 24B8117 ci-dev   # --os is an alias of --ios
+x86sim --phone ci-dev fidelity 1x      # 1x | fast (2x) | high; per-device, applied at the next boot
+x86sim start ci-dev                     # x86sim start ci-dev --passkit if app uses PassKit/Apple Pay
 x86sim --phone ci-dev wait home 600     # waits for SpringBoard home screen
 x86sim --phone ci-dev install ./MyApp.app
 x86sim --phone ci-dev launch com.example.MyApp
 x86sim --phone ci-dev tap 200 320
 x86sim --phone ci-dev screenshot ./screen.png
-x86sim --phone ci-dev log show --last 3m
+x86sim --phone ci-dev logs com.example.MyApp --lines 2000   # app os_log + last crash report, symbolicated
+x86sim --phone ci-dev log stream --app com.example.MyApp    # live: relaunches the app with os_log recorded
 x86sim stop ci-dev
 ```
 
@@ -27,5 +29,5 @@ x86sim stop ci-dev
 
 ## 3. Debugging Common Failures
 - **`Operation not permitted` on `x86sim start`:** Run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
-- **App launches then returns to SpringBoard:** Check `x86sim --phone ci-dev log show --last 3m` and collect `.ips`/`.crash` files under `$X86SIM_DATA`. Common causes: missing `UIApplicationSceneManifest` (required on iOS 27.2) or unsigned/missing entitlement section.
-- **PassKit APIs fail in simulator:** Pass `--passkit` or set `X86SIM_ENABLE_PASSKIT=1` (also auto-enabled when the app carries PassKit entitlements).
+- **App launches then returns to SpringBoard:** Check `x86sim --phone ci-dev logs <bundle_id>` and collect `.ips`/`.crash` files under `$X86SIM_DATA`. Common causes: missing `UIApplicationSceneManifest` (required on iOS 27.2) or unsigned/missing entitlement section.
+- **PassKit APIs fail in simulator:** Use `x86sim start <device> --passkit` (the device name comes first) or set `X86SIM_ENABLE_PASSKIT=1` (also auto-enabled when the app carries PassKit entitlements).

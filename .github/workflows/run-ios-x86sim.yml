@@ -147,7 +147,8 @@ jobs:
           app_bundle=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.app' -type d | head -n 1)
           test -d "$app_bundle"
 
-          x86sim device create ci-device --model "iPhone 17 Pro" --runtime "$IOS_BUILD" --fidelity "$FIDELITY"
+          x86sim device create --model "iPhone 17 Pro" --ios "$IOS_BUILD" ci-device
+          x86sim --phone ci-device fidelity "$FIDELITY"   # per-device setting, applied at the next boot
           x86sim start ci-device > "$ev/sim-boot.log" 2>&1
           x86sim --phone ci-device wait home 600
           x86sim --phone ci-device install "$app_bundle"
@@ -159,7 +160,7 @@ jobs:
           fi
 
           x86sim --phone ci-device screenshot "$ev/app-launch.png"
-          x86sim --phone ci-device log show --last 3m > "$ev/os_log.txt" 2>&1 || true
+          x86sim --phone ci-device logs "$BUNDLE_ID" --lines 2000 > "$ev/os_log.txt" 2>&1 || true
           find "$X86SIM_DATA" -name '*.ips' -o -name '*.crash' 2>/dev/null | while read -r cr; do
             cp -f "$cr" "$ev/crash-reports/" || true
           done
