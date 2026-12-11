@@ -11,13 +11,13 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
 - **100% Free Ubuntu Runners (`ubuntu-24.04`):** Execute all builds, signing, and packaging on `ubuntu-24.04` — zero macOS runners and zero local host builds.
 - **Choose the Right SDK Mode First:**
   - Any project using `AppKit`, `Security`, `Security/AuthSession.h`, `ServiceManagement`, `ApplicationServices`, `CommonCrypto`, `libbsm`, `sys/acl.h`, or `sys/xattr.h` **CANNOT** use `nosdk`.
-  - Use **`sdk_mode: apple-clt`** with **`accept_apple_clt_license: 'true'`** (zero secrets! Fetches official ~70 MB `MacOSX.sdk` from Apple's public CLT CDN at CI time), **OR** **`sdk_mode: xcode-archive`** with **`secrets.XCODE_SDK_TAR_ZST_URL`** (required for Swift macOS builds).
+  - Use **`sdk_mode: apple-clt`** with **`accept_apple_clt_license: 'true'`** (zero secrets! Fetches official ~70 MB `MacOSX.sdk` from Apple's public CLT CDN at CI time), **OR** **`sdk_mode: xcode-archive`** with **`secrets.XCODE_SDK_TAR_ZST_URL`**. Swift macOS builds work with either: `apple-clt` + `install_swift: 'true'` (Linux `swiftc` + CLT Swift runtime, ~1.4 GB extra), or `xcode-archive` + xtool.
 - **Strict Issue-Reporting Rule:** Report all toolchain, SDK, linker, or action bugs **ONLY** at `https://github.com/ios-linux/ios-on-linux/issues`. **NEVER** file issues on external upstream repos (`xtool-org/xtool`, etc.).
 
 ## 2. Step-by-Step Workflow
 
 1. **Install public Linux cross-toolchain (`actions/setup-toolchain@main`):**
-   - Set `install_rcodesign: 'true'` and `install_packaging_tools: 'true'` (provisions `clang-18`, `lld-18`, `llvm-lipo`, `llvm-ar`, `rcodesign`, `hfsprogs`, and `macos-pkg-tools-v1` (`hfsplus`, `dmg`, `mkbom`, `dumpbom`); set `install_xtool: 'true'` if compiling Swift).
+   - Set `install_rcodesign: 'true'` and `install_packaging_tools: 'true'` (provisions `clang-18`, `lld-18`, `llvm-lipo`, `llvm-ar`, `rcodesign`, `hfsprogs`, and `macos-pkg-tools-v1` (`hfsplus`, `dmg`, `mkbom`, `dumpbom`); set `install_xtool: 'true'` if compiling Swift with `xcode-archive`).
 2. **Provision `MacOSX.sdk` & export cross-compilation env (`actions/setup-apple-sdk@main`):**
    - Pass `platform: macos`, `sdk_mode: apple-clt` (with `accept_apple_clt_license: 'true'`) or `sdk_mode: xcode-archive` (with `xcode_sdk_url: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}`), and `macos_deployment_target: '15.0'`.
    - This automatically exports `SDKROOT`, `MACOSX_SDKROOT`, `CC_*`, `CXX_*`, `AR_*`, `CFLAGS_*`, `CXXFLAGS_*`, `OBJCFLAGS_*`, `BINDGEN_EXTRA_CLANG_ARGS_*`, `CARGO_TARGET_*_LINKER`, `CARGO_TARGET_*_RUSTFLAGS`, `CMAKE_TOOLCHAIN_MACOS_*`, `SWIFT_MACOS_*_FLAGS`, and isolated `PKG_CONFIG_*` into `$GITHUB_ENV` (full table in [`references/darwin-flags-reference.md`](references/darwin-flags-reference.md)).
@@ -25,6 +25,10 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
    - **Rust / Tauri (`cc-rs`, `bindgen`, native `.m` crates):** Add targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`) and run `cargo build --release --target <triple>`. Ensure Objective-C `build.rs` sets `.flag("-fobjc-arc")` if using ARC.
    - **CMake:** `cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_MACOS_ARM64"` (or `CMAKE_TOOLCHAIN_MACOS_X86_64`).
    - **Raw Clang / Obj-C:** `clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64`.
+   - **Swift (`apple-clt` + `install_swift: 'true'`):**
+     - `"$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o out-arm64` (and `$SWIFT_MACOS_X86_64_FLAGS`).
+     - Or `"$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release`.
+     - `@Observable` works. `#Predicate`/`#Expression`/`#Preview` don't. Check outputs with `python3 scripts/check-swift-macos-binary.py BIN --arch arm64 --arch x86_64 --minos 13.0 --signed`.
    - **Swift (`xcode-archive` mode):** `xtool dev build --triple arm64-apple-macosx` or `swiftc $SWIFT_MACOS_ARM64_FLAGS ...`.
 4. **Assemble Universal `.app`, Sign (`rcodesign`), and Package Genuine UDIF `.dmg` & `.pkg` (`actions/package-macos@main`):**
    - Pass `arm64_binary` and/or `x86_64_binary` (or an existing `app_bundle`), optional `volume_name` (defaults to `app_name[:27]`, supporting `app_name > 32` chars), `sign_mode: adhoc` or `p12` (signs BOTH `.app` and UDIF `.dmg` with `p12_base64`/`p12_password`), `make_dmg: 'true'` (genuine HFS+ UDIF `UDZO` with `koly` trailer and ZERO `com.apple.FinderInfo` / resource-fork detritus), `make_pkg: 'true'`, `pkg_kind: product` (or `component`), optional `scripts_dir` (`preinstall`/`postinstall`), `distribution_xml`, and `installer_p12_base64`/`installer_p12_password` for Developer ID Installer signing.

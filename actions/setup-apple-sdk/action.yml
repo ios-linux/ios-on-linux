@@ -30,6 +30,18 @@ inputs:
     description: Isolate PKG_CONFIG_LIBDIR/PKG_CONFIG_SYSROOT_DIR so Ubuntu host .pc files do not leak into Darwin cross-builds
     required: false
     default: 'true'
+  install_swift:
+    description: "sdk_mode apple-clt only: also stage the CLT's Swift runtime/modules and install the matching swift.org Linux swiftc, exporting SWIFTC, SWIFT_RESOURCE_DIR_MACOS, SWIFT_SDK_BUNDLE_MACOS and linkable SWIFT_MACOS_*_FLAGS (~1.4 GB extra download)"
+    required: false
+    default: 'false'
+  swift_version:
+    description: "swift.org release to pair with the CLT (auto = the compiler version recorded in the CLT's swiftinterface files)"
+    required: false
+    default: auto
+  swift_toolchain_sha256:
+    description: Optional SHA-256 pin for the swift.org toolchain archive (default verifies swift.org's PGP signature instead)
+    required: false
+    default: ''
 
 outputs:
   sdk_mode:
@@ -47,6 +59,12 @@ outputs:
   iphonesimulator_sdkroot:
     description: Resolved iPhoneSimulator.sdk path (if available)
     value: ${{ steps.setup.outputs.iphonesimulator_sdkroot }}
+  swiftc:
+    description: Linux swiftc targeting arm64/x86_64-apple-macosx (install_swift only)
+    value: ${{ steps.setup.outputs.swiftc }}
+  swift_sdk_bundle:
+    description: Swift SDK artifact bundle for swift build --swift-sdk arm64-apple-macosx / x86_64-apple-macosx (install_swift only)
+    value: ${{ steps.setup.outputs.swift_sdk_bundle }}
 
 runs:
   using: composite
@@ -63,6 +81,9 @@ runs:
         MACOS_MIN: ${{ inputs.macos_deployment_target }}
         IOS_MIN: ${{ inputs.ios_deployment_target }}
         ISOLATE_PKGCFG: ${{ inputs.isolate_pkg_config }}
+        INSTALL_SWIFT: ${{ inputs.install_swift }}
+        SWIFT_VERSION_REQ: ${{ inputs.swift_version }}
+        SWIFT_TOOLCHAIN_SHA256: ${{ inputs.swift_toolchain_sha256 }}
       run: |
         set -euo pipefail
         umask 077
@@ -79,6 +100,10 @@ runs:
           fi
         fi
         echo "Effective Apple SDK mode: $mode (platform=$PLATFORM)"
+        if [[ "$INSTALL_SWIFT" == "true" && "$mode" != "apple-clt" ]]; then
+          echo "::error::install_swift needs sdk_mode=apple-clt (effective mode: $mode). With xcode-archive, use xtool's darwin Swift SDK."
+          exit 1
+        fi
 
         sdk_base="$RUNNER_TEMP/ios-on-linux-sdks"
         wrap_bin="$RUNNER_TEMP/ios-on-linux-cross-bin"
@@ -169,10 +194,15 @@ runs:
               exit 1
             fi
             MACOSX_SDKROOT="$sdk_base/MacOSX.sdk"
+            swift_args=()
+            if [[ "$INSTALL_SWIFT" == "true" ]]; then
+              swift_args=(--swift-out "$sdk_base/clt-swift")
+            fi
             python3 "$ACTION_ROOT/scripts/fetch-macos-sdk.py" \
               --accept-apple-clt-license \
               --force \
-              --out "$MACOSX_SDKROOT"
+              --out "$MACOSX_SDKROOT" \
+              "${swift_args[@]}"
             ;;
 
           nosdk)
@@ -350,8 +380,33 @@ runs:
           fi
         } >> "$GITHUB_ENV"
 
+        # Linux swiftc for macOS (after .tbd normalization; its env file overrides the SWIFT_MACOS_* flags above).
+        SWIFTC_OUT=""
+        SWIFT_BUNDLE_OUT=""
+        if [[ "$INSTALL_SWIFT" == "true" ]]; then
+          swift_out="$sdk_base/swift-macos"
+          pin_args=()
+          if [[ -n "$SWIFT_TOOLCHAIN_SHA256" ]]; then
+            pin_args=(--sha256 "$SWIFT_TOOLCHAIN_SHA256")
+          fi
+          python3 "$ACTION_ROOT/scripts/setup-macos-swift.py" \
+            --sdk "$MACOSX_SDKROOT" \
+            --clt-swift "$sdk_base/clt-swift" \
+            --out "$swift_out" \
+            --ld64 /usr/bin/ld64.lld-18 \
+            --libtool /usr/bin/llvm-libtool-darwin-18 \
+            --macos-min "$MACOS_MIN" \
+            --swift-version "$SWIFT_VERSION_REQ" \
+            "${pin_args[@]}"
+          cat "$swift_out/env" >> "$GITHUB_ENV"
+          SWIFTC_OUT=$(sed -n 's/^SWIFTC=//p' "$swift_out/env")
+          SWIFT_BUNDLE_OUT=$(sed -n 's/^SWIFT_SDK_BUNDLE_MACOS=//p' "$swift_out/env")
+        fi
+
         {
           echo "sdk_mode=$mode"
+          echo "swiftc=$SWIFTC_OUT"
+          echo "swift_sdk_bundle=$SWIFT_BUNDLE_OUT"
           echo "sdkroot=$ACTIVE_SDKROOT"
           echo "macosx_sdkroot=$MACOSX_SDKROOT"
           echo "iphoneos_sdkroot=$IPHONEOS_SDKROOT"

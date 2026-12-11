@@ -33,11 +33,12 @@
       "suitable_for": [
         "Full macOS desktop C / C++ / Objective-C / Objective-C++ / Rust / Tauri / CMake cross-compilation and linking",
         "All official MacOSX.sdk frameworks (AppKit, Security, ServiceManagement, ApplicationServices, CoreFoundation, Foundation, Metal, IOKit, etc.)",
-        "All official MacOSX.sdk libraries (libSystem.tbd, libbsm.tbd, libobjc.tbd, libc++.tbd, libz.tbd, libsqlite3.tbd)"
+        "All official MacOSX.sdk libraries (libSystem.tbd, libbsm.tbd, libobjc.tbd, libc++.tbd, libz.tbd, libsqlite3.tbd)",
+        "Swift (swiftc / SwiftPM) macOS apps with install_swift: true (CLT Swift runtime + matching swift.org Linux swiftc; AppKit/Foundation, @Observable)"
       ],
       "not_suitable_for": [
         "iPhoneOS / iPhoneSimulator builds (CLT package contains MacOSX.sdk only)",
-        "Swift cross-compilation requiring XcodeDefault.xctoolchain/usr/lib/swift"
+        "Swift macros without a Linux host plugin (Foundation #Predicate/#Expression, SwiftUI #Preview)"
       ]
     },
     "xcode-archive": {

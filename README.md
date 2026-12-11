@@ -32,7 +32,7 @@ All Linux toolchain binaries are published as **public GitHub Release assets wit
 | **macOS C / C++ / POSIX Mach-O** (`arm64` + `x86_64`) | **Supported** (`sysroot/nosdk-darwin` + `libSystem.tbd` / `libobjc.tbd`) | **Full official `MacOSX.sdk`** | **Full official `MacOSX.sdk`** |
 | **macOS Objective-C / Rust / Tauri / CMake** (`AppKit`, `Security`, `ServiceManagement`, `ApplicationServices`, `libbsm`, `sys/acl.h`, `sys/xattr.h`) | Not covered *(see [`nosdk-coverage.json`](docs/nosdk-coverage.json))* | **Supported** *(fetches official ~70 MB `CLTools_macOSNMOS_SDK.pkg` directly from `swcdn.apple.com` at CI time)* | **Supported** |
 | **macOS Universal (`llvm-lipo`), `.app`, `rcodesign`, `.dmg`, `.pkg`** | **Supported** | **Supported** | **Supported** |
-| **macOS Swift (`swiftc` / SwiftPM)** | Not covered | Not covered *(no Swift stdlib in CLT SDK pkg)* | **Supported** (`xtool sdk install --slim`) |
+| **macOS Swift (`swiftc` / SwiftPM)** | Not covered | **Supported** with `install_swift: 'true'` *(CLT Swift runtime/modules + matching swift.org Linux `swiftc`, ~1.4 GB extra; AppKit/Foundation, `@Observable`; no `#Predicate`/`#Expression`/`#Preview`)* | **Supported** (`xtool sdk install --slim`) |
 | **iOS ARM64 C/Obj-C Mach-O Codegen** | **Supported** (`.o` / minimal stubs) | N/A (`MacOSX.sdk` only) | **Supported** (full `.app` / `.ipa`) |
 | **iOS SwiftPM / SwiftUI / UIKit / Xcodeproj / KMP / Flutter / RN Build** | Not covered | N/A | **Supported** (`xtool` / `x86sim dev xcodebuild`) |
 | **iOS Headless Simulator Boot, Run, Test & Screenshot (`x86sim`)** | N/A *(needs `XCODE_SYSTEM_RESOURCES_PKG_URL`)* | N/A | **Supported** (with `XCODE_SYSTEM_RESOURCES_PKG_URL`) |
@@ -230,6 +230,7 @@ jobs:
           sdk_mode: apple-clt           # or 'xcode-archive' with xcode_sdk_url: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
           accept_apple_clt_license: 'true'
           macos_deployment_target: '15.0'
+          # install_swift: 'true'       # apple-clt only: Linux swiftc + Swift SDK for *-apple-macosx
 
       # All CC_*, CXX_*, AR_*, CFLAGS_*, CXXFLAGS_*, OBJCFLAGS_*, BINDGEN_EXTRA_CLANG_ARGS_*,
       # CARGO_TARGET_*_LINKER, CARGO_TARGET_*_RUSTFLAGS, SDKROOT, MACOSX_SDKROOT,
@@ -243,6 +244,9 @@ jobs:
           # cmake -S . -B build-arm64 -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_MACOS_ARM64" && cmake --build build-arm64
           # Raw Clang / Obj-C alternative:
           # clang-18 $OBJCFLAGS_aarch64_apple_darwin -fobjc-arc -fuse-ld=lld main.m -framework AppKit -framework Security -o out-arm64
+          # Swift alternative (apple-clt + install_swift: 'true'):
+          # "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o out-arm64
+          # "$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release
 
       - name: Assemble Universal .app, sign with rcodesign, package UDIF .dmg & product .pkg
         id: pkg
@@ -283,7 +287,26 @@ jobs:
 - **C / C++ / Objective-C / bindgen (`cc-rs`, `bindgen`, Makefiles):** `CC_aarch64_apple_darwin`, `CXX_aarch64_apple_darwin`, `AR_aarch64_apple_darwin`, `CFLAGS_aarch64_apple_darwin`, `CXXFLAGS_aarch64_apple_darwin`, `OBJCFLAGS_aarch64_apple_darwin`, `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_darwin` (plus identical `*_x86_64_apple_darwin` set)
 - **Rust / Cargo / Tauri:** `CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER`, `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS`, `CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER`, `CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS`
 - **Swift & CMake:** `SWIFT_MACOS_ARM64_FLAGS`, `SWIFT_MACOS_X86_64_FLAGS`, `SWIFT_IOS_SIM_FLAGS`, `SWIFT_IOS_DEVICE_FLAGS`, `CMAKE_TOOLCHAIN_MACOS_ARM64`, `CMAKE_TOOLCHAIN_MACOS_X86_64`, `CMAKE_TOOLCHAIN_IOS_SIM`, `CMAKE_TOOLCHAIN_IOS_DEVICE`
+- **Swift for macOS (`sdk_mode: apple-clt` + `install_swift: 'true'`):** `SWIFTC`, `SWIFT_TOOLCHAIN_DIR`, `SWIFT_VERSION_MACOS`, `SWIFT_RESOURCE_DIR_MACOS`, `SWIFT_SDK_BUNDLE_MACOS`, `SWIFT_SDKS_PATH_MACOS`; `SWIFT_MACOS_ARM64_FLAGS` / `SWIFT_MACOS_X86_64_FLAGS` then also carry `-resource-dir` and the `ld64.lld` link flags. See [Swift for macOS from `apple-clt`](#swift-for-macos-from-apple-clt).
 - **`pkg-config` isolation:** `PKG_CONFIG_ALLOW_CROSS=1`, `PKG_CONFIG_SYSROOT_DIR="$SDKROOT"`, `PKG_CONFIG_LIBDIR="$SDKROOT/usr/lib/pkgconfig"`
+
+### Swift for macOS from `apple-clt`
+
+`install_swift: 'true'` (with `sdk_mode: apple-clt`) builds Swift macOS programs for `arm64` and `x86_64` without an Xcode archive:
+
+- **What it fetches:** `fetch-macos-sdk.py --swift-out` takes the Swift pieces of the CLT's `CLTools_Executables.pkg`: `usr/lib/swift/macosx` (compatibility and back-deployment archives), the Swift shims/API notes, and the clang resource headers. These are about 30 MB extracted, and come under the same `accept_apple_clt_license` consent. `setup-macos-swift.py` then installs the swift.org Ubuntu toolchain with the **same compiler version** that wrote the SDK's `.swiftinterface` files (read from the SDK, e.g. Swift 6.4.2). It checks the toolchain's swift.org PGP signature, or a `swift_toolchain_sha256` pin, and downloads about 1.4 GB.
+- **Linking:** links go through Ubuntu's `ld64.lld-18` (swift.org's `lld` refuses Mach-O), against the SDK `.tbd` stubs. The result links only `/usr/lib/swift`, `/usr/lib` and `/System/Library`. Overlay dylibs are weak-linked, so `-mmacosx-version-min` / `macos_deployment_target` back-deployment works.
+- **SwiftPM:** `$SWIFT_SDKS_PATH_MACOS` holds `darwin-clt.artifactbundle` (`swift-sdk.json` + `toolset.json`, with `llvm-libtool-darwin-18` as the librarian). Build with `swift build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx` (or `x86_64-apple-macosx`).
+- **Macros:** the Linux toolchain's host plugins run. `@Observable` and the stdlib macros work. Foundation's `#Predicate`/`#Expression` don't: they expand to `FoundationEssentials`, which Apple's SDK does not export under that name. SwiftUI `#Preview` has no Linux plugin.
+- **x86_64 note:** the linker may warn about the CLT's `CompatibilityPacks` archive for x86_64. It is harmless.
+- **Acceptance CI:** [`swift-macos-linux.yml`](.github/workflows/swift-macos-linux.yml) runs these steps on `ubuntu-24.04`:
+  - compiles the single-file AppKit + Foundation [`examples/HelloSwiftMacOS`](examples/HelloSwiftMacOS) (`NSAlert` + `NSTask`) for `arm64-apple-macos13.0` and `x86_64-apple-macos13.0`, then runs `llvm-lipo`;
+  - signs it ad hoc with `rcodesign` and the hardened runtime;
+  - checks every slice with [`scripts/check-swift-macos-binary.py`](scripts/check-swift-macos-binary.py) (platform, minos/sdk, system-only dylibs, signature);
+  - builds the package with `swift build --swift-sdk` (`@Observable`, static library product);
+  - uploads the universal binary.
+
+  On-Mac checks (`codesign --verify --strict`, `--version`) are not part of CI, because this repo runs only free Ubuntu runners.
 
 ---
 
