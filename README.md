@@ -98,7 +98,8 @@ jobs:
           # 2) Xcode .xcodeproj / .xcworkspace (with install_x86sim: 'true'):
           # x86sim dev xcodebuild -workspace App.xcworkspace -scheme App -sdk iphonesimulator build
 
-          # 3) Kotlin / Compose Multiplatform (iosSimulatorArm64 / iosArm64):
+          # 3) Kotlin / Compose Multiplatform (iosSimulatorArm64 / iosArm64 / iosX64):
+          # One XTOOL_KONAN_TARGET per invocation; iosX64 (Intel simulator) is link/Mach-O only, not executed by x86sim.
           # Build KMP framework with kotlin-linux-apple, then link via xtool
           # (export XTOOL_CASE_INSENSITIVE_SOURCESETS=1 if Gradle sources mix case).
 
