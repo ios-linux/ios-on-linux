@@ -84,9 +84,41 @@ def crc24(data: bytes) -> int:
     return crc & 0xFFFFFF
 
 
+def primary_key_id(block: bytes) -> bytes:
+    """Identify a key block by its primary public-key packet (v4 fingerprint, else the packet body)."""
+    if not block or not block[0] & 0x80:
+        die("swift.org keys file: key block does not start with an OpenPGP packet")
+    if block[0] & 0x40:  # new-format header
+        tag, first = block[0] & 0x3F, block[1]
+        if first < 192:
+            start, length = 2, first
+        elif first < 224:
+            start, length = 3, ((first - 192) << 8) + block[2] + 192
+        elif first == 255:
+            start, length = 6, int.from_bytes(block[2:6], "big")
+        else:
+            die("swift.org keys file: partial-length primary key packet")
+    else:  # old-format header
+        tag, length_type = (block[0] >> 2) & 0x0F, block[0] & 0x03
+        if length_type == 3:
+            die("swift.org keys file: indeterminate-length primary key packet")
+        size = 1 << length_type
+        start, length = 1 + size, int.from_bytes(block[1:1 + size], "big")
+    body = block[start:start + length]
+    if tag != 6 or len(body) != length:
+        die("swift.org keys file: key block does not start with a public-key packet")
+    if body[0] == 4:
+        return hashlib.sha1(b"\x99" + length.to_bytes(2, "big") + body).digest()
+    return hashlib.sha256(body).digest()
+
+
 def dearmor(armored: str) -> bytes:
-    """OpenPGP ASCII armor -> binary packets, for every block (a gpgv keyring is just key packets)."""
-    packets = b""
+    """OpenPGP ASCII armor -> binary packets (a gpgv keyring is just key packets).
+
+    swift.org's all-keys.asc appends a refreshed copy of a key when its expiry is extended, and
+    gpgv does not merge duplicate key blocks: it uses the first, already-expired copy and reports
+    EXPKEYSIG. So only the last block of each primary key is kept."""
+    blocks: dict[bytes, bytes] = {}
     lines = iter(armored.splitlines())
     for line in lines:
         if not line.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"):
@@ -108,7 +140,10 @@ def dearmor(armored: str) -> bytes:
         block = base64.b64decode("".join(body), validate=True)
         if checksum is not None and base64.b64decode(checksum) != crc24(block).to_bytes(3, "big"):
             die("swift.org keys file: armor CRC-24 mismatch")
-        packets += block
+        key = primary_key_id(block)
+        blocks.pop(key, None)  # keep file order, with the newest copy
+        blocks[key] = block
+    packets = b"".join(blocks.values())
     if not packets:
         die("no OpenPGP public key block in the swift.org keys file")
     return packets
