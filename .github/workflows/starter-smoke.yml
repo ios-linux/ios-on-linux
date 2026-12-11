@@ -46,6 +46,46 @@ jobs:
           x86sim --version || "$X86SIM_APPIMAGE_DIR/AppRun" version
           rcodesign --version
 
+      - name: Crash collection ignores x86sim's bundled fixture reports (ios-on-linux#12)
+        run: |
+          set -euo pipefail
+          collect=skills/ios-build-and-run-on-linux/scripts/collect-x86sim-crashes.sh
+          shellcheck "$collect" skills/ios-build-and-run-on-linux/scripts/run-x86sim-ci.sh
+          t="$RUNNER_TEMP/crash-collect"
+          data="$t/data"
+          mkdir -p "$data/fixtures" "$data/devices/ci-dev/Library/Logs/CrashReporter"
+          # The pinned release's own reports, as they appear under $X86SIM_DATA before an app runs.
+          mapfile -d '' bundled < <(find "$X86SIM_APPIMAGE_DIR" -type f \( -name '*.ips' -o -name '*.crash' \) -print0)
+          echo "x86sim release ships ${#bundled[@]} crash report(s):"
+          for f in "${bundled[@]}"; do echo "  ${f#"$X86SIM_APPIMAGE_DIR"/}"; head -c 300 "$f"; echo; done
+          for f in "${bundled[@]}"; do cp "$f" "$data/fixtures/early-$(basename "$f")"; done
+          printf '%s\n' '{"app_name":"DemoApp","bundleID":"dev.omarchy.demoapp"}' > "$data/fixtures/crash.ips"
+          touch -d '-1 minute' "$data"/fixtures/*
+          touch "$t/marker"
+          # Bundled fixtures copied again after launch must still be ignored (hash guard).
+          for f in "${bundled[@]}"; do cp "$f" "$data/fixtures/late-$(basename "$f")"; done
+
+          # 1. The app did not crash: nothing is collected, even with --fail-on-app-crash.
+          "$collect" --since "$t/marker" --bundle-id org.ioslinux.hello-ios-linux --out "$t/no-crash" \
+            --data "$data" --fail-on-app-crash
+          test "$(tail -n +2 "$t/no-crash/crash-reports/summary.tsv" | wc -l)" -eq 0
+
+          # 2. A real crash of the app (and one of SpringBoard) after launch is collected and classified.
+          printf '%s\n%s\n' '{"app_name":"HelloIOSLinux","bundleID":"org.ioslinux.hello-ios-linux"}' \
+            '{"exception":{"type":"EXC_BAD_ACCESS"}}' > "$data/devices/ci-dev/Library/Logs/CrashReporter/HelloIOSLinux.ips"
+          printf 'Process: SpringBoard\nIdentifier:      com.apple.springboard\n' \
+            > "$data/devices/ci-dev/Library/Logs/CrashReporter/SpringBoard.crash"
+          if "$collect" --since "$t/marker" --bundle-id org.ioslinux.hello-ios-linux --out "$t/crash" \
+            --data "$data" --fail-on-app-crash; then
+            echo "::error::--fail-on-app-crash did not fail on an app crash"; exit 1
+          fi
+          cat "$t/crash/crash-reports/summary.tsv"
+          test "$(grep -c '^app' "$t/crash/crash-reports/summary.tsv")" -eq 1
+          test "$(grep -c '^other' "$t/crash/crash-reports/summary.tsv")" -eq 1
+          if grep -q fixtures "$t/crash/crash-reports/summary.tsv"; then
+            echo "::error::a bundled fixture was collected as a crash report"; exit 1
+          fi
+
       - name: Cross-compile HelloBridge.m to ARM64 iOS Simulator & Device Mach-O objects
         run: |
           out="$RUNNER_TEMP/macho"

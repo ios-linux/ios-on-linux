@@ -34,6 +34,10 @@ on:
         description: Optional shell snippet executed after app launch (e.g. x86sim tap / UI assertions)
         type: string
         default: ''
+      fail_on_app_crash:
+        description: Fail when the app under test wrote a crash report during this run
+        type: boolean
+        default: false
 
   workflow_call:
     inputs:
@@ -58,6 +62,9 @@ on:
       post_launch_script:
         type: string
         default: ''
+      fail_on_app_crash:
+        type: boolean
+        default: false
     secrets:
       XCODE_SYSTEM_RESOURCES_PKG_URL:
         description: Pre-signed URL to your authorized XcodeSystemResources.pkg
@@ -139,10 +146,12 @@ jobs:
           FIDELITY: ${{ inputs.fidelity }}
           IOS_BUILD: ${{ inputs.ios_build }}
           POST_LAUNCH: ${{ inputs.post_launch_script }}
+          FAIL_ON_APP_CRASH: ${{ inputs.fail_on_app_crash && '1' || '0' }}
         run: |
           set -euo pipefail
           ev="$RUNNER_TEMP/sim-evidence"
-          mkdir -p "$ev/crash-reports"
+          mkdir -p "$ev"
+          marker="$RUNNER_TEMP/x86sim-launch.marker"
           unzip -q "$RUNNER_TEMP/app/app-bundle.zip" -d "$RUNNER_TEMP/app" < /dev/null
           app_bundle=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.app' -type d | head -n 1)
           test -d "$app_bundle"
@@ -152,6 +161,9 @@ jobs:
           x86sim start ci-device > "$ev/sim-boot.log" 2>&1
           x86sim --phone ci-device wait home 600
           x86sim --phone ci-device install "$app_bundle"
+          # Only crash reports newer than this marker belong to this run: the x86sim release ships
+          # fixture .ips files (DemoApp, dev.omarchy.demoapp) under $X86SIM_DATA.
+          touch "$marker"
           x86sim --phone ci-device launch "$BUNDLE_ID" > "$ev/app-launch.log" 2>&1
           sleep 5
 
@@ -161,9 +173,15 @@ jobs:
 
           x86sim --phone ci-device screenshot "$ev/app-launch.png"
           x86sim --phone ci-device logs "$BUNDLE_ID" --lines 2000 > "$ev/os_log.txt" 2>&1 || true
-          find "$X86SIM_DATA" -name '*.ips' -o -name '*.crash' 2>/dev/null | while read -r cr; do
-            cp -f "$cr" "$ev/crash-reports/" || true
-          done
+          x86sim --phone ci-device ps > "$ev/ps-after-launch.txt" 2>&1 || true
+          if grep -qF -- "$BUNDLE_ID" "$ev/ps-after-launch.txt"; then
+            echo "$BUNDLE_ID is running"
+          else
+            echo "::warning::$BUNDLE_ID is not in x86sim ps after launch (see ps-after-launch.txt)"
+          fi
+          collect_args=(--since "$marker" --bundle-id "$BUNDLE_ID" --out "$ev")
+          [[ "$FAIL_ON_APP_CRASH" == "1" ]] && collect_args+=(--fail-on-app-crash)
+          .ios-on-linux/skills/ios-build-and-run-on-linux/scripts/collect-x86sim-crashes.sh "${collect_args[@]}"
 
       - name: Stop simulator, restore host sysctl & scrub temporary Apple components
         if: always()

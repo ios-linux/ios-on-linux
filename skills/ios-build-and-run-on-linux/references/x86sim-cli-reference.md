@@ -9,7 +9,9 @@ x86sim --phone ci-dev fidelity 1x      # 1x | fast (2x) | high; per-device, appl
 x86sim start ci-dev                     # x86sim start ci-dev --passkit if app uses PassKit/Apple Pay
 x86sim --phone ci-dev wait home 600     # waits for SpringBoard home screen
 x86sim --phone ci-dev install ./MyApp.app
+touch launch.marker                     # crash reports older than this are not from this run
 x86sim --phone ci-dev launch com.example.MyApp
+x86sim --phone ci-dev ps                # running processes: is the app still up?
 x86sim --phone ci-dev tap 200 320
 x86sim --phone ci-dev screenshot ./screen.png
 x86sim --phone ci-dev logs com.example.MyApp --lines 2000   # app os_log + last crash report, symbolicated
@@ -29,5 +31,5 @@ x86sim stop ci-dev
 
 ## 3. Debugging Common Failures
 - **`Operation not permitted` on `x86sim start`:** Run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
-- **App launches then returns to SpringBoard:** Check `x86sim --phone ci-dev logs <bundle_id>` and collect `.ips`/`.crash` files under `$X86SIM_DATA`. Common causes: missing `UIApplicationSceneManifest` (required on iOS 27.2) or unsigned/missing entitlement section.
+- **App launches then returns to SpringBoard:** Check `x86sim --phone ci-dev logs <bundle_id>` and `x86sim --phone ci-dev ps`, and collect this run's crash reports with [`scripts/collect-x86sim-crashes.sh`](../scripts/collect-x86sim-crashes.sh) `--since <marker touched before launch> --bundle-id <bundle_id> --out <dir>`. Don't copy every `.ips`/`.crash` under `$X86SIM_DATA`: the x86sim release ships two DemoApp fixture reports (`crash.ips`, `weird.ips`, bundle `dev.omarchy.demoapp`) there, and they would look like a crash on every run. Common causes: missing `UIApplicationSceneManifest` (required on iOS 27.2) or unsigned/missing entitlement section.
 - **PassKit APIs fail in simulator:** Use `x86sim start <device> --passkit` (the device name comes first) or set `X86SIM_ENABLE_PASSKIT=1` (also auto-enabled when the app carries PassKit entitlements).

@@ -169,12 +169,16 @@ x86sim --phone ci-dev fidelity 1x          # or fast (2x); applied at the next b
 x86sim start ci-dev > sim-boot.log 2>&1
 x86sim --phone ci-dev wait home 600
 x86sim --phone ci-dev install ./HelloIOSLinux.app
+touch launch.marker                        # crash reports older than this are not from this run
 x86sim --phone ci-dev launch org.ioslinux.hello-ios-linux > app-stdout.log 2>&1
 sleep 5
 x86sim --phone ci-dev tap 200 320
 x86sim --phone ci-dev screenshot ./screen.png
 x86sim --phone ci-dev logs org.ioslinux.hello-ios-linux --lines 2000 > os_log.txt || true   # app os_log + last crash, symbolicated
-find "$X86SIM_DATA" \( -name '*.ips' -o -name '*.crash' \) -exec cp {} ./crash-reports/ \; || true
+x86sim --phone ci-dev ps | grep -F org.ioslinux.hello-ios-linux   # still running?
+# Not a bare `find "$X86SIM_DATA" -name '*.ips'`: the x86sim release ships fixture DemoApp .ips files there.
+skills/ios-build-and-run-on-linux/scripts/collect-x86sim-crashes.sh --since launch.marker \
+  --bundle-id org.ioslinux.hello-ios-linux --out . --fail-on-app-crash   # -> crash-reports/summary.tsv
 
 # 5. Clean shutdown & wipe temporary Apple support files
 x86sim stop ci-dev
