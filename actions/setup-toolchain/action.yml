@@ -37,15 +37,15 @@ inputs:
   x86sim_release_url:
     description: Base URL for public x86sim release assets
     required: false
-    default: https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l
+    default: https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l.1
   x86sim_appimage_name:
     description: Filename of x86sim AppImage asset
     required: false
-    default: x86sim-0.11.0-276-g93913fca-x86_64.AppImage
+    default: x86sim-0.11.0-277-gecfaf518-x86_64.AppImage
   x86sim_sha256:
     description: Expected SHA-256 digest of x86sim AppImage
     required: false
-    default: e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e
+    default: 5491af2c2f0e503c78e219359e0b8ca0c3f6b244ab9ec06b5beb395d79d834ff
 
 outputs:
   bin_dir:

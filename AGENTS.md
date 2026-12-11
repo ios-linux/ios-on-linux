@@ -30,7 +30,7 @@ This repository is the **general-purpose platform and agent operating guide** fo
    - ALL forks, PRs, releases, and bug reports stay strictly inside `ios-linux/*` (file all consumer toolchain bug reports ONLY at `https://github.com/ios-linux/ios-on-linux/issues`).
    - NEVER file issues, comment, or push branches to external upstream repositories such as `xtool-org/xtool`.
 3. **Public Zero-Auth Toolchain Distribution:**
-   - External repositories MUST pull pinned `xtool` (`xtool-280c93a8c`) and `x86sim` (`v0.11.0-wave-l`) from public GitHub Releases on `ios-linux/ios-on-linux` with cryptographic `SHA256SUMS` verification — NEVER depend on org-private `ghcr.io/ios-linux/qualification-*-ci` packages in external workflows.
+   - External repositories MUST pull pinned `xtool` (`xtool-280c93a8c`) and `x86sim` (`v0.11.0-wave-l.1`) from public GitHub Releases on `ios-linux/ios-on-linux` with cryptographic `SHA256SUMS` verification — NEVER depend on org-private `ghcr.io/ios-linux/qualification-*-ci` packages in external workflows.
 4. **Honest Evidence & Licensing Hygiene:**
    - NEVER commit or redistribute proprietary Apple SDK headers, Xcode archives, signing certificates, or private repository credentials.
    - NEVER claim a macOS-runner build as Linux-runner `ios-on-linux` qualification evidence.
