@@ -302,7 +302,7 @@ jobs:
 - **Acceptance CI:** [`swift-macos-linux.yml`](.github/workflows/swift-macos-linux.yml) runs these steps on `ubuntu-24.04`:
   - compiles the single-file AppKit + Foundation [`examples/HelloSwiftMacOS`](examples/HelloSwiftMacOS) (`NSAlert` + `NSTask`) for `arm64-apple-macos13.0` and `x86_64-apple-macos13.0`, then runs `llvm-lipo`;
   - signs it ad hoc with `rcodesign` and the hardened runtime;
-  - checks every slice with [`scripts/check-swift-macos-binary.py`](scripts/check-swift-macos-binary.py) (platform, minos/sdk, system-only dylibs, signature);
+  - checks every slice with [`scripts/check-swift-macos-binary.py`](scripts/check-swift-macos-binary.py) (platform, minos/sdk, system-only dylibs, CodeDirectory page hashes and hardened-runtime flag);
   - builds the package with `swift build --swift-sdk` (`@Observable`, static library product);
   - uploads the universal binary.
 

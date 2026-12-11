@@ -28,7 +28,7 @@ Use this skill whenever building, linking, signing, or packaging macOS Desktop e
    - **Swift (`apple-clt` + `install_swift: 'true'`):**
      - `"$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -O main.swift -o out-arm64` (and `$SWIFT_MACOS_X86_64_FLAGS`).
      - Or `"$SWIFT_TOOLCHAIN_DIR/usr/bin/swift" build --swift-sdks-path "$SWIFT_SDKS_PATH_MACOS" --swift-sdk arm64-apple-macosx -c release`.
-     - `@Observable` works. `#Predicate`/`#Expression`/`#Preview` don't. Check outputs with `python3 scripts/check-swift-macos-binary.py BIN --arch arm64 --arch x86_64 --minos 13.0 --signed`.
+     - `@Observable` works. `#Predicate`/`#Expression`/`#Preview` don't. Check outputs with `python3 scripts/check-swift-macos-binary.py BIN --arch arm64 --arch x86_64 --minos 13.0 --signed --hardened-runtime`.
    - **Swift (`xcode-archive` mode):** `xtool dev build --triple arm64-apple-macosx` or `swiftc $SWIFT_MACOS_ARM64_FLAGS ...`.
 4. **Assemble Universal `.app`, Sign (`rcodesign`), and Package Genuine UDIF `.dmg` & `.pkg` (`actions/package-macos@main`):**
    - Pass `arm64_binary` and/or `x86_64_binary` (or an existing `app_bundle`), optional `volume_name` (defaults to `app_name[:27]`, supporting `app_name > 32` chars), `sign_mode: adhoc` or `p12` (signs BOTH `.app` and UDIF `.dmg` with `p12_base64`/`p12_password`), `make_dmg: 'true'` (genuine HFS+ UDIF `UDZO` with `koly` trailer and ZERO `com.apple.FinderInfo` / resource-fork detritus), `make_pkg: 'true'`, `pkg_kind: product` (or `component`), optional `scripts_dir` (`preinstall`/`postinstall`), `distribution_xml`, and `installer_p12_base64`/`installer_p12_password` for Developer ID Installer signing.

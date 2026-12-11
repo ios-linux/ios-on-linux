@@ -83,11 +83,11 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/swift-macos-out/HelloSwiftMacOS"
           rcodesign sign --code-signature-flags runtime "$bin"
-          rcodesign verify "$bin"
-          rcodesign print-signature-info "$bin" | tee "$RUNNER_TEMP/signature-info.txt"
-          # One code directory per slice, each with the hardened-runtime flag.
-          test "$(grep -ciE 'flags:.*runtime' "$RUNNER_TEMP/signature-info.txt")" -ge 2
-          python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 --signed
+          rcodesign print-signature-info "$bin"
+          # rcodesign's `verify` is self-described as unreliable and rejects ad hoc signatures (no CMS);
+          # the checker recomputes each slice's SHA-256 CodeDirectory page hashes and checks the flags.
+          python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 \
+            --signed --hardened-runtime
 
       - name: SwiftPM (swift build --swift-sdk) with @Observable and a static library product
         run: |
@@ -115,7 +115,7 @@ jobs:
             echo '```'
             "$SWIFTC" --version 2>&1 || true
             cat "$SWIFT_RESOURCE_DIR_MACOS/../clt-swift.json" 2>/dev/null || true
-            [ -f "$bin" ] && python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 --signed 2>&1 || true
+            [ -f "$bin" ] && python3 scripts/check-swift-macos-binary.py "$bin" --arch arm64 --arch x86_64 --minos 13.0 --signed --hardened-runtime 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
