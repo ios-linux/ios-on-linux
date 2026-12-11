@@ -86,6 +86,48 @@ jobs:
             echo "::error::a bundled fixture was collected as a crash report"; exit 1
           fi
 
+      - name: Verify x86sim plutil & PlistBuddy read OpenStep/.strings files (ios-on-linux#15)
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP/plutil-strings"
+          mkdir -p "$t/bin"
+          printf '/* en.lproj */\n"CFBundleDisplayName" = "Parlor";\n"NSLocalNetworkUsageDescription" = "Parlor uses your local network to host or join nearby game rooms over Wi-Fi.";\n' \
+            > "$t/InfoPlist.strings"
+          python3 - "$t/utf16.strings" <<'PY'
+          import sys
+          from pathlib import Path
+          text = '/* UTF-16LE */\n"CFBundleDisplayName" = "Parlor \\U00e9 \\UD83D\\UDE00";\n'
+          Path(sys.argv[1]).write_bytes(b'\xff\xfe' + text.encode('utf-16-le'))
+          PY
+
+          x86sim tool plutil -lint "$t/InfoPlist.strings"
+          x86sim tool plutil -lint "$t/utf16.strings"
+          x86sim tool plutil -convert binary1 -o "$t/out.strings" "$t/InfoPlist.strings"
+          x86sim tool PlistBuddy -c "Set :CFBundleDisplayName Parlor CI" "$t/out.strings"
+          x86sim tool plutil -convert json -o "$t/utf16.json" "$t/utf16.strings"
+          x86sim tool plutil -convert xml1 -o "$t/out.xml" "$t/InfoPlist.strings"
+          x86sim tool --wrappers "$t/bin"
+          test -x "$t/bin/plutil"
+          test -x "$t/bin/PlistBuddy"
+
+          python3 - "$t/out.strings" "$t/utf16.json" "$t/out.xml" <<'PY'
+          import json, plistlib, sys
+          from pathlib import Path
+
+          raw_bin = Path(sys.argv[1]).read_bytes()
+          assert raw_bin.startswith(b"bplist00"), "converted .strings must be binary1"
+          d = plistlib.loads(raw_bin)
+          assert d["CFBundleDisplayName"] == "Parlor CI"
+          assert "local network" in d["NSLocalNetworkUsageDescription"]
+
+          j = json.loads(Path(sys.argv[2]).read_text())
+          assert j["CFBundleDisplayName"] == "Parlor \u00e9 \U0001f600", j
+
+          x = plistlib.loads(Path(sys.argv[3]).read_bytes())
+          assert x["CFBundleDisplayName"] == "Parlor"
+          print("plutil & PlistBuddy OpenStep/.strings verification PASSED")
+          PY
+
       - name: Cross-compile HelloBridge.m to ARM64 iOS Simulator & Device Mach-O objects
         run: |
           out="$RUNNER_TEMP/macho"
